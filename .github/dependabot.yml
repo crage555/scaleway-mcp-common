@@ -1,0 +1,13 @@
+# Dependabot update PRs: GitHub Actions (SHA-pinned in the workflows) and the
+# hash-pinned test tooling (requirements-test.txt). Dependabot regenerates the
+# sha256 hashes on bump; review the upstream delta before merging.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
