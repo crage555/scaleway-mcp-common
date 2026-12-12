@@ -451,3 +451,10 @@ def test_make_handle_factory_wires_everything():
     )
     resp = handle(_event(body=body), None)
     assert _rpc(resp)["result"]["content"][0]["text"] == "pong"
+
+
+def test_deeply_nested_json_is_400_not_500():
+    # RecursionError beim Parsen ist ein Client-Fehler (400), kein 500
+    resp = _call("[" * 20000 + "]" * 20000)
+    assert resp["statusCode"] == 400
+    assert json.loads(resp["body"])["error"]["code"] == -32700
