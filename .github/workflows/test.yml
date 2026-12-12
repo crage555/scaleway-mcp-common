@@ -1,0 +1,34 @@
+# Test gate for this library repo: runs on PRs and pushes to main.
+name: Test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install test runner + linter (hash-pinned)
+        run: "pip install --require-hashes --only-binary=:all: -r requirements-test.txt"
+
+      - name: Lint (ruff, config in ruff.toml)
+        run: |
+          ruff check scw_mcp tests
+          ruff format --check scw_mcp tests
+
+      - name: Run tests (stdlib only — no runtime dependencies)
+        run: python3 -m pytest tests/ -q

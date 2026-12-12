@@ -1,0 +1,13 @@
+# Blocking lint gate in CI (.github/workflows/test.yml): hard errors + security rules.
+# E9/F = syntax + pyflakes (undefined names, unused imports)
+# S    = bandit (security), B = bugbear, RUF = ruff's own rules
+[lint]
+select = ["E9", "F", "S", "B", "RUF"]
+
+# S310 (urlopen): alle urlopen-Stellen (scw_mcp/http.py) liegen hinter dem
+# Same-Origin-Redirect-Schutz bzw. TLS 1.2+ mit Zertifikatspruefung (SSRF-Schutz).
+ignore = ["S310", "PLR2004"]
+
+[lint.per-file-ignores]
+# Tests: asserts erlaubt, Test-Tokens sind Fixtures (keine echten Secrets)
+"tests/**" = ["S101", "S105", "S106", "S107", "SIM115"]

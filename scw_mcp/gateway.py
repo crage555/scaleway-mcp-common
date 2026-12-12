@@ -1,0 +1,452 @@
+"""Gemeinsames MCP-Gateway (JSON-RPC ueber HTTP POST) fuer Scaleway
+Serverless Functions: mcp_handle()/make_handle(). stdlib only.
+
+Verhalten:
+- OPTIONS -> CORS-Preflight (nie ACAO '*'), Payload-Limit 413, Bearer-Auth 401,
+  Rate-Limit 429 (nur nach Auth), POST: initialize/ping/tools/list/tools/call/
+  resources/*, notifications/* -> 202, JSON-RPC-Batch (Liste), base64-Bodies.
+- GET /health ist public (ohne Token); sonst liefert GET den Health-Status.
+- auth optional: token=None -> public, token="" -> fail-closed 401,
+  token gesetzt -> timing-sicherer Bearer + Rate-Limit.
+- unavailable_exceptions (z.B. SourceUnavailable) -> 503 + Retry-After.
+- tool_error_classes -> lesbarer JSON-RPC-Fehler -32000; ValueError nur mit
+  value_error_as_result=True als isError-Result, sonst generisches 500.
+- undeklarierte Exceptions -> generisches HTTP 500 (nie interne Details).
+- initialize echot die client-protocolVersion, Default 2025-06-18.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import logging
+from collections.abc import Callable
+
+from .audit import audit_log
+from .auth import check_auth, unauthorized
+from .ratelimit import RATE_WINDOW_SECONDS, rate_limit_hit
+from .validate import cors_preflight, env_int, jsonrpc_error
+
+_log = logging.getLogger(__name__)
+
+MAX_BODY_BYTES = 5_500_000  # Scaleway-Payload-Limit 6 MiB -> frueh 413
+DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+RETRY_AFTER_S = 30  # 503 Retry-After fuer unavailable_exceptions
+
+
+def _public_error(e: BaseException) -> str:
+    """SAS-10: oeffentliche Fehlermeldung fuer Backend-Ausnahmen — nur
+    Klassenname, keine Hosts/Pfade/Server-Banner (str(e) kann interne
+    Details enthalten). RuntimeError-Meldungen sind author-clean und
+    werden vom Aufrufer direkt durchgereicht."""
+    return f"Backend-Fehler ({type(e).__name__}) - Details siehe Funktions-Log."
+
+
+def _decode_body(event: dict) -> str:
+    raw = event.get("body") or ""
+    if event.get("isBase64Encoded"):
+        try:
+            raw = base64.b64decode(raw, validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            raise ValueError("base64 body is not valid") from None
+    return raw
+
+
+def _dispatch(
+    body: dict,
+    event: dict,
+    *,
+    tools: list,
+    server_info: dict,
+    call_tool: Callable[..., str | None],
+    tool_error_classes: tuple,
+    unavailable_exceptions: tuple,
+    value_error_as_result: bool,
+    retry_after_s: int,
+    list_resources: Callable[[], list] | None,
+    read_resource: Callable[[str], dict] | None,
+    list_resource_templates: Callable[[], list] | None,
+) -> dict:
+    """Eine einzelne JSON-RPC-Request -> JSON-RPC-Response-Objekt (noch ohne
+    HTTP-Hülle)."""
+    mcp_method = body.get("method")
+    # JSON-RPC: fehlt die id in der Request, ist sie in der Antwort null (nicht 1)
+    request_id = body.get("id")
+    if isinstance(mcp_method, str) and mcp_method.startswith("notifications/"):
+        return {"__notification__": True, "id": request_id}
+    allowed = ["initialize", "ping", "tools/list", "tools/call"]
+    if (
+        list_resources is not None
+        or read_resource is not None
+        or list_resource_templates is not None
+    ):
+        allowed += [
+            "resources/list",
+            "resources/read",
+            "resources/templates/list",
+        ]
+    if mcp_method not in allowed:
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32601, "message": f"Method not found: {mcp_method}"},
+        }
+
+    if mcp_method == "initialize":
+        params = body.get("params") or {}
+        requested = params.get("protocolVersion")
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                # client-protocolVersion echoen, sonst Default
+                "protocolVersion": (
+                    requested
+                    if isinstance(requested, str) and requested
+                    else DEFAULT_PROTOCOL_VERSION
+                ),
+                "capabilities": (
+                    {"tools": {}, "resources": {}}
+                    if (
+                        list_resources is not None
+                        or read_resource is not None
+                        or list_resource_templates is not None
+                    )
+                    else {"tools": {}}
+                ),
+                "serverInfo": server_info,
+            },
+        }
+    if mcp_method == "ping":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {}}
+    if mcp_method == "tools/list":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
+    if mcp_method == "resources/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {"resources": list_resources() if list_resources else []},
+        }
+    if mcp_method == "resources/templates/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "resourceTemplates": (
+                    list_resource_templates() if list_resource_templates else []
+                )
+            },
+        }
+    if mcp_method == "resources/read":
+        uri = (body.get("params") or {}).get("uri")
+        if not isinstance(uri, str) or not uri:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32602, "message": "params.uri fehlt."},
+            }
+        try:
+            res = read_resource(uri) if read_resource else None
+        except unavailable_exceptions as e:
+            audit_log(f"resources/read {uri[:60]}", ok=False, error=str(e))
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32000, "message": str(e)},
+                "__unavailable__": retry_after_s,
+            }
+        except tool_error_classes as e:
+            audit_log(f"resources/read {uri[:60]}", ok=False, error=str(e))
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32000, "message": msg},
+            }
+        if res is None:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {
+                    "code": -32601,
+                    "message": f"Resource nicht gefunden: {uri[:120]}",
+                },
+            }
+        audit_log(f"resources/read {uri[:60]}", ok=True)
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {"contents": [res]},
+        }
+    # tools/call
+    params = body.get("params", {})
+    tool_name = params.get("name")
+    tool_args = params.get("arguments") or {}
+    try:
+        text = call_tool(tool_name, tool_args, event)
+    except unavailable_exceptions as e:
+        audit_log(str(tool_name), ok=False, error=str(e))
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32000, "message": str(e)},
+            "__unavailable__": retry_after_s,
+        }
+    except tool_error_classes as e:
+        audit_log(str(tool_name), ok=False, error=str(e))
+        # SAS-10 (Issue #154): Backend-Details (Hosts, Pfade, Server-Banner)
+        # nicht an den Client — RuntimeError ist author-clean und darf durch;
+        # der Rest wird gekuerzt. Voller Fehler bleibt im audit_log.
+        msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32000, "message": msg},
+        }
+    except ValueError as e:
+        if not value_error_as_result:
+            raise  # undeklariert -> generisches 500 (siehe aeusserer Handler)
+        audit_log(str(tool_name), ok=False, error=str(e))
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "content": [{"type": "text", "text": str(e)}],
+                "isError": True,
+            },
+        }
+    if text is None:
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32601, "message": f"Tool {tool_name} nicht gefunden."},
+        }
+    audit_log(str(tool_name), ok=True)
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "result": {"content": [{"type": "text", "text": text}]},
+    }
+
+
+def _http_wrap(result_data: dict) -> dict:
+    headers = {"Content-Type": "application/json"}
+    retry_after = result_data.pop("__unavailable__", None)
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+        status = 503
+    else:
+        status = 200
+    result_data.pop("__notification__", None)
+    return {
+        "statusCode": status,
+        "headers": headers,
+        "body": json.dumps(result_data),
+    }
+
+
+def mcp_handle(
+    event: dict,
+    context: object,
+    *,
+    token: str | None,
+    tools: list,
+    server_info: dict,
+    call_tool: Callable[..., str | None],
+    health_info: dict,
+    tool_error_classes: tuple = (RuntimeError,),
+    list_resources: Callable[[], list] | None = None,
+    read_resource: Callable[[str], dict] | None = None,
+    list_resource_templates: Callable[[], list] | None = None,
+    unavailable_exceptions: tuple = (),
+    value_error_as_result: bool = False,
+    retry_after_s: int = RETRY_AFTER_S,
+) -> dict:
+    """Gemeinsames MCP-Gateway (JSON-RPC ueber HTTP POST).
+
+    Ablauf: OPTIONS-Preflight -> Payload-Limit (413) -> GET /health public ->
+    Bearer-Auth (401; token=None -> public, token="" -> fail-closed) ->
+    Rate-Limit (429, nur nach Auth) -> POST (einzel oder Batch).
+    """
+    method = event.get("httpMethod", "GET")
+
+    if method == "OPTIONS":
+        return cors_preflight()
+
+    _body_raw = event.get("body") or ""
+    if len(_body_raw.encode("utf-8")) > MAX_BODY_BYTES:
+        return jsonrpc_error(
+            None, -32602, "Payload too large (max ~5.5 MiB)", status=413
+        )
+
+    # GET /health ist public (Monitoring ohne Token); anderer GET-Verkehr
+    # braucht wie POST einen validen Bearer.
+    path = event.get("path") or ""
+    if method == "GET" and path.rstrip("/").endswith("/health"):
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"status": "healthy", "info": health_info}),
+        }
+
+    if token is not None and not check_auth(event, token):
+        return unauthorized()
+
+    if token is not None and rate_limit_hit(token):
+        limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
+        return {
+            "statusCode": 429,
+            "headers": {
+                "Content-Type": "application/json",
+                "Retry-After": str(RATE_WINDOW_SECONDS),
+            },
+            "body": json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32000,
+                        "message": f"Rate limit erreicht (max {limit} Requests/"
+                        f"{RATE_WINDOW_SECONDS}s pro Token) - bitte spaeter erneut versuchen.",
+                    },
+                }
+            ),
+        }
+
+    if method == "POST":
+        try:
+            try:
+                # Scaleway liefert den Body meist als String; bei
+                # isBase64Encoded ist er base64-kodiert.
+                body = json.loads(_decode_body(event))
+            except ValueError:
+                return jsonrpc_error(None, -32700, "Parse error", status=400)
+            if isinstance(body, list):
+                # JSON-RPC-Batch: leere Liste ist invalid, Notifications
+                # (ohne id) werden aus der Antwort ausgelassen (RFC 8259/JSON-RPC)
+                if not body:
+                    return jsonrpc_error(None, -32600, "Invalid request", status=400)
+                responses = []
+                for item in body:
+                    if not isinstance(item, dict):
+                        responses.append(
+                            json.loads(
+                                jsonrpc_error(
+                                    None, -32600, "Invalid request", status=400
+                                )["body"]
+                            )
+                        )
+                        continue
+                    single = event.copy()
+                    single["body"] = json.dumps(item)
+                    single.pop("isBase64Encoded", None)
+                    resp = mcp_handle(
+                        single,
+                        context,
+                        token=token,
+                        tools=tools,
+                        server_info=server_info,
+                        call_tool=call_tool,
+                        health_info=health_info,
+                        tool_error_classes=tool_error_classes,
+                        list_resources=list_resources,
+                        read_resource=read_resource,
+                        list_resource_templates=list_resource_templates,
+                        unavailable_exceptions=unavailable_exceptions,
+                        value_error_as_result=value_error_as_result,
+                        retry_after_s=retry_after_s,
+                    )
+                    if resp["statusCode"] == 202:
+                        continue  # Notification im Batch -> nicht in der Antwort
+                    responses.append(json.loads(resp["body"]))
+                return {
+                    "statusCode": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": json.dumps(responses),
+                }
+            if not isinstance(body, dict):
+                return jsonrpc_error(None, -32600, "Invalid request", status=400)
+
+            result_data = _dispatch(
+                body,
+                event,
+                tools=tools,
+                server_info=server_info,
+                call_tool=call_tool,
+                tool_error_classes=tool_error_classes,
+                unavailable_exceptions=unavailable_exceptions,
+                value_error_as_result=value_error_as_result,
+                retry_after_s=retry_after_s,
+                list_resources=list_resources,
+                read_resource=read_resource,
+                list_resource_templates=list_resource_templates,
+            )
+            if result_data.pop("__notification__", False):
+                return {
+                    "statusCode": 202,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": "",
+                }
+            return _http_wrap(result_data)
+
+        except Exception:
+            _log.exception(
+                "Unbehandelte Exception in mcp_handle"
+            )  # voller Traceback ins Log
+            return {
+                "statusCode": 500,
+                "headers": {"Content-Type": "application/json"},
+                "body": json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "error": {"code": -32603, "message": "Internal error"},
+                    }
+                ),
+            }
+
+    # Standard GET-Fallback (mit Token wird Health-Status geliefert)
+    return {
+        "statusCode": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps({"status": "healthy", "info": health_info}),
+    }
+
+
+def make_handle(
+    *,
+    token: str | None,
+    tools: list,
+    server_info: dict,
+    call_tool: Callable[..., str | None],
+    health_info: dict,
+    tool_error_classes: tuple = (RuntimeError,),
+    list_resources: Callable[[], list] | None = None,
+    read_resource: Callable[[str], dict] | None = None,
+    list_resource_templates: Callable[[], list] | None = None,
+    unavailable_exceptions: tuple = (),
+    value_error_as_result: bool = False,
+    retry_after_s: int = RETRY_AFTER_S,
+):
+    """Factory fuer den Scaleway-Entrypoint handle(event, context) - spart das
+    identische mcp_handle-Wiring in jedem Handler (PR #150-Regression inklusive)."""
+
+    def handle(event, context):
+        return mcp_handle(
+            event,
+            context,
+            token=token,
+            tools=tools,
+            server_info=server_info,
+            call_tool=call_tool,
+            health_info=health_info,
+            tool_error_classes=tool_error_classes,
+            list_resources=list_resources,
+            read_resource=read_resource,
+            list_resource_templates=list_resource_templates,
+            unavailable_exceptions=unavailable_exceptions,
+            value_error_as_result=value_error_as_result,
+            retry_after_s=retry_after_s,
+        )
+
+    return handle
