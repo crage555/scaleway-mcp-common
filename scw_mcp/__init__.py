@@ -1,0 +1,82 @@
+"""scw_mcp — shared stdlib-only building blocks for MCP servers on Scaleway
+Serverless Functions: JSON-RPC gateway, Bearer-Auth, rate limit, hardened
+HTTP, validation helpers, audit log, TTL cache / blob sources.
+
+Module layout:
+- gateway:   mcp_handle/make_handle (initialize/ping/tools/resources, batch,
+             base64, 413, 503+Retry-After, GET /health public, optional auth)
+- auth:      load_token/check_auth/unauthorized (timing-sicher, fail-closed)
+- ratelimit: rate_limit_hit (sliding window pro Token, nur nach Auth)
+- http:      TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls
+- validate:  env/env_int/parse_limit/validate_limit_offset/validate_cap/
+             wrap_result/jsonrpc_error/cors_preflight/normalize_cve
+- audit:     audit_log (ohne Token-Bezug)
+- cache:     TTLCache/LoadingGuard/BlobSource/SourceUnavailable
+"""
+
+from __future__ import annotations
+
+from .audit import audit_log
+from .auth import MIN_TOKEN_LENGTH, check_auth, load_token, unauthorized
+from .cache import BlobSource, LoadingGuard, SourceUnavailable, TTLCache
+from .gateway import (
+    DEFAULT_PROTOCOL_VERSION,
+    MAX_BODY_BYTES,
+    RETRY_AFTER_S,
+    make_handle,
+    mcp_handle,
+)
+from .http import (
+    OPENER,
+    TLS_CONTEXT,
+    USER_AGENT,
+    SameOriginRedirectHandler,
+    fetch_urls,
+    http_open,
+)
+from .ratelimit import RATE_WINDOW_SECONDS, rate_limit_hit
+from .validate import (
+    cors_preflight,
+    env,
+    env_int,
+    jsonrpc_error,
+    normalize_cve,
+    parse_limit,
+    validate_cap,
+    validate_limit_offset,
+    wrap_result,
+)
+
+__all__ = [
+    "DEFAULT_PROTOCOL_VERSION",
+    "MAX_BODY_BYTES",
+    "MIN_TOKEN_LENGTH",
+    "OPENER",
+    "RATE_WINDOW_SECONDS",
+    "RETRY_AFTER_S",
+    "TLS_CONTEXT",
+    "USER_AGENT",
+    "BlobSource",
+    "LoadingGuard",
+    "SameOriginRedirectHandler",
+    "SourceUnavailable",
+    "TTLCache",
+    "audit_log",
+    "check_auth",
+    "cors_preflight",
+    "env",
+    "env_int",
+    "fetch_urls",
+    "http_open",
+    "jsonrpc_error",
+    "load_token",
+    "make_handle",
+    "mcp_handle",
+    "normalize_cve",
+    "parse_limit",
+    "rate_limit_hit",
+    "unauthorized",
+    "validate_cap",
+    "validate_limit_offset",
+    "wrap_result",
+]
