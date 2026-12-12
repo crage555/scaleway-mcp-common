@@ -320,7 +320,9 @@ def mcp_handle(
                 # Scaleway liefert den Body meist als String; bei
                 # isBase64Encoded ist er base64-kodiert.
                 body = json.loads(_decode_body(event))
-            except ValueError:
+            except (ValueError, RecursionError):
+                # RecursionError bei tief verschachteltem JSON ist ebenfalls
+                # ein Client-Fehler (400), kein 500.
                 return jsonrpc_error(None, -32700, "Parse error", status=400)
             if isinstance(body, list):
                 # JSON-RPC-Batch: leere Liste ist invalid, Notifications
