@@ -170,7 +170,7 @@ def test_ping_and_tools_list_and_call():
         )
     )
     assert res["result"]["content"][0]["text"] == "pong"
-    assert "isError" not in res["result"]
+    assert res["result"]["isError"] is False
 
 
 def test_unknown_tool_and_method():
@@ -458,3 +458,34 @@ def test_deeply_nested_json_is_400_not_500():
     resp = _call("[" * 20000 + "]" * 20000)
     assert resp["statusCode"] == 400
     assert json.loads(resp["body"])["error"]["code"] == -32700
+
+
+def test_tools_call_structured_content_and_iserror():
+    def call_tool(name, args, event):
+        return {
+            "text": "summary",
+            "structuredContent": {"in_kev": True},
+            "isError": False,
+        }
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+    )
+    res = _rpc(resp)["result"]
+    assert res["content"][0]["text"] == "summary"
+    assert res["structuredContent"] == {"in_kev": True}
+    assert res["isError"] is False

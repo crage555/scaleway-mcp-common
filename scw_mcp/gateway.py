@@ -59,7 +59,7 @@ def _dispatch(
     *,
     tools: list,
     server_info: dict,
-    call_tool: Callable[..., str | None],
+    call_tool: Callable[..., str | dict | None],
     tool_error_classes: tuple,
     unavailable_exceptions: tuple,
     value_error_as_result: bool,
@@ -223,11 +223,15 @@ def _dispatch(
             "error": {"code": -32601, "message": f"Tool {tool_name} nicht gefunden."},
         }
     audit_log(str(tool_name), ok=True)
-    return {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "result": {"content": [{"type": "text", "text": text}]},
-    }
+    # call_tool may return a plain str or a dict {"text": str, "isError"?: bool,
+    # "structuredContent"?: dict} for MCP structured output (2025-06-18).
+    result = {"content": [{"type": "text", "text": text}], "isError": False}
+    if isinstance(text, dict):
+        result["content"] = [{"type": "text", "text": text.get("text", "")}]
+        result["isError"] = bool(text.get("isError", False))
+        if text.get("structuredContent") is not None:
+            result["structuredContent"] = text["structuredContent"]
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
 def _http_wrap(result_data: dict) -> dict:
@@ -253,7 +257,7 @@ def mcp_handle(
     token: str | None,
     tools: list,
     server_info: dict,
-    call_tool: Callable[..., str | None],
+    call_tool: Callable[..., str | dict | None],
     health_info: dict,
     tool_error_classes: tuple = (RuntimeError,),
     list_resources: Callable[[], list] | None = None,
@@ -420,7 +424,7 @@ def make_handle(
     token: str | None,
     tools: list,
     server_info: dict,
-    call_tool: Callable[..., str | None],
+    call_tool: Callable[..., str | dict | None],
     health_info: dict,
     tool_error_classes: tuple = (RuntimeError,),
     list_resources: Callable[[], list] | None = None,
