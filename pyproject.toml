@@ -1,0 +1,12 @@
+[project]
+name = "scw-mcp"
+version = "1.0.0"
+description = "Shared stdlib-only building blocks for MCP servers on Scaleway Serverless Functions (scw_mcp package)"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+# bare 'pytest' im Repo-Root sammelt nur tests/
+testpaths = ["tests"]

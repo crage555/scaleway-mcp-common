@@ -1,0 +1,453 @@
+"""Tests fuer scw_mcp.gateway — mcp_handle/make_handle inkl. Batch, base64,
+503/Retry-After, value_error_as_result, public /health, optional auth."""
+
+import base64
+import json
+
+
+from scw_mcp import SourceUnavailable, make_handle, mcp_handle
+from scw_mcp.gateway import DEFAULT_PROTOCOL_VERSION
+
+TOKEN = "t" + "x" * 40
+TOOLS = [{"name": "ping_tool", "description": "d", "inputSchema": {"type": "object"}}]
+SERVER_INFO = {"name": "test", "version": "0.1"}
+
+
+def _event(method="POST", body="{}", auth=True, path="/", b64=False):
+    headers = {}
+    if auth:
+        headers["Authorization"] = f"Bearer {TOKEN}"
+    return {
+        "httpMethod": method,
+        "path": path,
+        "headers": headers,
+        "body": base64.b64encode(body.encode()).decode() if b64 else body,
+        **({"isBase64Encoded": True} if b64 else {}),
+    }
+
+
+def _call(body, **kw):
+    def call_tool(name, args, event):
+        if name == "ping_tool":
+            return "pong"
+        return None
+
+    kw.setdefault("token", TOKEN)
+    kw.setdefault("tools", TOOLS)
+    kw.setdefault("server_info", SERVER_INFO)
+    kw.setdefault("call_tool", call_tool)
+    kw.setdefault("health_info", {"fn": "test"})
+    return mcp_handle(_event(body=body), None, **kw)
+
+
+def _rpc(resp):
+    assert resp["statusCode"] == 200
+    return json.loads(resp["body"])
+
+
+def test_options_preflight():
+    resp = mcp_handle(
+        _event(method="OPTIONS"),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert resp["statusCode"] == 200
+    assert "Access-Control-Allow-Origin" not in resp["headers"]
+
+
+def test_payload_limit_413():
+    resp = _call("x" * (6 * 1024 * 1024))
+    assert resp["statusCode"] == 413
+    assert json.loads(resp["body"])["error"]["code"] == -32602
+
+
+def test_get_health_is_public():
+    resp = mcp_handle(
+        _event(method="GET", auth=False, path="/health"),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={"fn": "x"},
+    )
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["status"] == "healthy"
+
+
+def test_get_without_health_path_requires_auth():
+    resp = mcp_handle(
+        _event(method="GET", auth=False, path="/"),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert resp["statusCode"] == 401
+
+
+def test_auth_fail_closed_and_public_token_none():
+    # token="" -> fail-closed 401
+    resp = _call("{}", token="")
+    assert resp["statusCode"] == 401
+    # token=None -> public (kein Auth noetig)
+    resp = mcp_handle(
+        _event(body="{}", auth=False),
+        None,
+        token=None,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert resp["statusCode"] in (200, 400, 500)  # kein 401
+    body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    resp = mcp_handle(
+        _event(body=json.dumps(body), auth=False),
+        None,
+        token=None,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert _rpc(resp)["result"] == {}
+
+
+def test_wrong_token_401():
+    resp = mcp_handle(
+        _event(auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert resp["statusCode"] == 401
+
+
+def test_initialize_echoes_protocol_version_and_default():
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2024-11-05"},
+    }
+    assert _rpc(_call(json.dumps(body)))["result"]["protocolVersion"] == "2024-11-05"
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+    assert (
+        _rpc(_call(json.dumps(body)))["result"]["protocolVersion"]
+        == DEFAULT_PROTOCOL_VERSION
+    )
+
+
+def test_ping_and_tools_list_and_call():
+    assert (
+        _rpc(_call(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"})))["result"]
+        == {}
+    )
+    tools = _rpc(
+        _call(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}))
+    )["result"]["tools"]
+    assert tools == TOOLS
+    res = _rpc(
+        _call(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "ping_tool", "arguments": {}},
+                }
+            )
+        )
+    )
+    assert res["result"]["content"][0]["text"] == "pong"
+    assert "isError" not in res["result"]
+
+
+def test_unknown_tool_and_method():
+    res = _rpc(
+        _call(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "nope"},
+                }
+            )
+        )
+    )
+    assert res["error"]["code"] == -32601
+    res = _rpc(_call(json.dumps({"jsonrpc": "2.0", "id": 6, "method": "bogus"})))
+    assert res["error"]["code"] == -32601
+
+
+def test_notification_returns_202():
+    resp = _call(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+    assert resp["statusCode"] == 202
+    assert resp["body"] == ""
+
+
+def test_parse_error_and_invalid_request():
+    assert _call("{not json")["statusCode"] == 400
+    assert json.loads(_call("{not json")["body"])["error"]["code"] == -32700
+    resp = _call(json.dumps("just a string"))
+    assert resp["statusCode"] == 400
+    assert json.loads(resp["body"])["error"]["code"] == -32600
+
+
+def test_base64_body():
+    body = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})
+    resp = _call(
+        body,
+    )  # normal
+    assert _rpc(resp)["result"] == {}
+
+    # base64-kodierter Body
+    def call_tool(name, args, event):
+        return "pong"
+
+    resp = mcp_handle(
+        _event(body=body, b64=True),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+    )
+    assert _rpc(resp)["result"] == {}
+
+
+def test_batch_requests_and_notifications_omitted():
+    batch = [
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "ping_tool", "arguments": {}},
+        },
+        "not-a-dict",
+    ]
+    resp = _call(json.dumps(batch))
+    out = json.loads(resp["body"])
+    assert isinstance(out, list)
+    assert len(out) == 3  # Notification ohne id fehlt in der Antwort
+    ids = [r.get("id") for r in out]
+    assert 1 in ids and 2 in ids and None in ids
+    # leere Batch-Liste -> 400
+    assert _call("[]")["statusCode"] == 400
+
+
+def test_tool_error_classes_map_to_32000_runtime_passthrough():
+    def call_tool(name, args, event):
+        raise RuntimeError("author-clean message")
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    res = _rpc(
+        mcp_handle(
+            _event(body=body),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=call_tool,
+            health_info={},
+        )
+    )
+    assert res["error"] == {"code": -32000, "message": "author-clean message"}
+
+    def call_tool2(name, args, event):
+        raise OSError("http://internal-host:8080/secret/path")
+
+    res = _rpc(
+        mcp_handle(
+            _event(body=body),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=call_tool2,
+            health_info={},
+            tool_error_classes=(RuntimeError, OSError),
+        )
+    )
+    assert res["error"]["code"] == -32000
+    assert "internal-host" not in res["error"]["message"]  # SAS-10: keine Details
+
+
+def test_unavailable_exceptions_map_to_503_retry_after():
+    def call_tool(name, args, event):
+        raise SourceUnavailable("kev not loaded yet")
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+        unavailable_exceptions=(SourceUnavailable,),
+    )
+    assert resp["statusCode"] == 503
+    assert resp["headers"]["Retry-After"] == "30"
+    assert json.loads(resp["body"])["error"]["code"] == -32000
+
+
+def test_value_error_as_result_vs_500():
+    def call_tool(name, args, event):
+        raise ValueError("bad input")
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    # default: ValueError ist undeklariert -> generisches 500
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+    )
+    assert resp["statusCode"] == 500
+    assert "bad input" not in resp["body"]
+    # value_error_as_result=True -> isError-Result mit Meldung
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+        value_error_as_result=True,
+    )
+    res = _rpc(resp)["result"]
+    assert res["isError"] is True
+    assert res["content"][0]["text"] == "bad input"
+
+
+def test_undeclared_exception_is_generic_500():
+    def call_tool(name, args, event):
+        raise KeyError("secret-detail")
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+    )
+    assert resp["statusCode"] == 500
+    assert json.loads(resp["body"])["error"]["code"] == -32603
+
+
+def test_resources_list_read_templates():
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+    res = _rpc(_call(body, list_resources=lambda: [{"uri": "x://1", "name": "n"}]))
+    assert res["result"]["resources"] == [{"uri": "x://1", "name": "n"}]
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "resources/read",
+            "params": {"uri": "x://1"},
+        }
+    )
+    res = _rpc(_call(body, read_resource=lambda uri: {"uri": uri, "text": "hi"}))
+    assert res["result"]["contents"][0]["text"] == "hi"
+    body = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "resources/templates/list"})
+    res = _rpc(
+        _call(body, list_resource_templates=lambda: [{"uriTemplate": "x://{id}"}])
+    )
+    assert res["result"]["resourceTemplates"] == [{"uriTemplate": "x://{id}"}]
+    # unbekannte Resource -> -32601; fehlende uri -> -32602
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "resources/read",
+            "params": {"uri": "x://404"},
+        }
+    )
+    res = _rpc(_call(body, read_resource=lambda uri: None))
+    assert res["error"]["code"] == -32601
+    body = json.dumps(
+        {"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {}}
+    )
+    res = _rpc(_call(body, read_resource=lambda uri: {}))
+    assert res["error"]["code"] == -32602
+
+
+def test_rate_limit_429(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert _call(body)["statusCode"] == 200
+    resp = _call(body)
+    assert resp["statusCode"] == 429
+    assert resp["headers"]["Retry-After"] == "60"
+
+
+def test_make_handle_factory_wires_everything():
+    handle = make_handle(
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda name, args, event: "pong" if name == "ping_tool" else None,
+        health_info={"fn": "test"},
+    )
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    resp = handle(_event(body=body), None)
+    assert _rpc(resp)["result"]["content"][0]["text"] == "pong"
