@@ -112,10 +112,19 @@ def wrap_result(
     return json.dumps(out, ensure_ascii=False, indent=2)
 
 
+def json_headers(extra: dict | None = None) -> dict:
+    """JSON response headers incl. X-Content-Type-Options: nosniff (security
+    baseline on every JSON response). Fresh dict per call - never mutate."""
+    headers = {"Content-Type": "application/json", "X-Content-Type-Options": "nosniff"}
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def jsonrpc_error(req_id: object, code: int, message: str, status: int = 200) -> dict:
     return {
         "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
+        "headers": json_headers(),
         "body": json.dumps(
             {
                 "jsonrpc": "2.0",

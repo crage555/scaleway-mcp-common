@@ -504,6 +504,97 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
     )
 
 
+def test_429_preauth_and_token_carry_data_retry_after(monkeypatch):
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def call(**kw):
+        return mcp_handle(
+            _event(**kw),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    # pre-auth path: limit 1 -> second request is 429 with structured retry_after
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "1")
+    assert call(auth=False, body=body)["statusCode"] == 401
+    resp = call(auth=False, body=body)
+    assert resp["statusCode"] == 429
+    err = json.loads(resp["body"])["error"]
+    assert err["data"]["retry_after"] == 60
+    # per-token path (after auth): limit 1 -> second request is 429 with data
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    assert call(auth=True, body=body)["statusCode"] == 200
+    resp = call(auth=True, body=body)
+    assert resp["statusCode"] == 429
+    assert resp["headers"]["Retry-After"] == "60"
+    assert json.loads(resp["body"])["error"]["data"]["retry_after"] == 60
+
+
+def test_nosniff_header_on_all_json_responses(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    assert (
+        _call('{"jsonrpc":"2.0","id":1,"method":"ping"}')["headers"][
+            "X-Content-Type-Options"
+        ]
+        == "nosniff"
+    )  # 200 RPC
+    assert _call("[]")["headers"]["X-Content-Type-Options"] == "nosniff"  # 400
+    assert (
+        _call("x" * (6 * 1024 * 1024))["headers"]["X-Content-Type-Options"] == "nosniff"
+    )  # 413
+    batch = _call('[{"jsonrpc":"2.0","id":1,"method":"ping"}]')
+    assert batch["headers"]["X-Content-Type-Options"] == "nosniff"  # batch 200
+
+    def call(**kw):
+        return mcp_handle(
+            _event(**kw),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    assert (
+        call(method="GET", path="/health", auth=False)["headers"][
+            "X-Content-Type-Options"
+        ]
+        == "nosniff"
+    )  # public health
+    assert (
+        call(auth=False, body="{}")["headers"]["X-Content-Type-Options"] == "nosniff"
+    )  # 401
+
+    def boom(*a):
+        raise Exception("internal")
+
+    resp = mcp_handle(
+        _event(
+            body='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{}}}'
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=boom,
+        health_info={},
+    )
+    assert resp["statusCode"] == 500
+    assert resp["headers"]["X-Content-Type-Options"] == "nosniff"  # generic 500
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
