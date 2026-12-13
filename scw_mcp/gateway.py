@@ -4,8 +4,8 @@ Serverless Functions: mcp_handle()/make_handle(). stdlib only.
 Verhalten:
 - OPTIONS -> CORS-Preflight (nie ACAO '*'), Payload-Limit 413, Bearer-Auth 401,
   Rate-Limit 429 (nur nach Auth), POST: initialize/ping/tools/list/tools/call/
-  resources/*, notifications/* -> 202, JSON-RPC-Batch (Liste, max MAX_BATCH_ITEMS,
-  kein initialize im Batch), base64-Bodies.
+  resources/*, notifications/* -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
+  no initialize in batch), base64 bodies.
 - GET /health ist public (ohne Token); sonst liefert GET den Health-Status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
   token gesetzt -> timing-sicherer Bearer + Rate-Limit.
@@ -32,7 +32,7 @@ from .validate import cors_preflight, env_int, jsonrpc_error
 _log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 5_500_000  # Scaleway-Payload-Limit 6 MiB -> frueh 413
-MAX_BATCH_ITEMS = 100  # JSON-RPC-Batch-Cap gegen CPU-DoS (jonfairbanks/mcp-gateway)
+MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 RETRY_AFTER_S = 30  # 503 Retry-After fuer unavailable_exceptions
 
@@ -345,7 +345,7 @@ def mcp_handle(
                 responses = []
                 for item in body:
                     if isinstance(item, dict) and item.get("method") == "initialize":
-                        # initialize ist ein Einzel-Request (Handshake), nie im Batch
+                        # initialize is a single-request handshake, never valid in a batch
                         responses.append(
                             {
                                 "jsonrpc": "2.0",
