@@ -33,7 +33,7 @@ from .ratelimit import (
     preauth_rate_limit_hit,
     rate_limit_hit,
 )
-from .validate import cors_preflight, env_int, jsonrpc_error
+from .validate import cors_preflight, env_int, json_headers, jsonrpc_error
 
 _log = logging.getLogger(__name__)
 
@@ -256,7 +256,7 @@ def _dispatch(
 
 
 def _http_wrap(result_data: dict) -> dict:
-    headers = {"Content-Type": "application/json"}
+    headers = json_headers()
     retry_after = result_data.pop("__unavailable__", None)
     if retry_after is not None:
         headers["Retry-After"] = str(retry_after)
@@ -312,7 +312,7 @@ def mcp_handle(
     if method == "GET" and path.rstrip("/").endswith("/health"):
         return {
             "statusCode": 200,
-            "headers": {"Content-Type": "application/json"},
+            "headers": json_headers(),
             "body": json.dumps({"status": "healthy", "info": health_info}),
         }
 
@@ -325,10 +325,7 @@ def mcp_handle(
         )
         return {
             "statusCode": 429,
-            "headers": {
-                "Content-Type": "application/json",
-                "Retry-After": str(RATE_WINDOW_SECONDS),
-            },
+            "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
             "body": json.dumps(
                 {
                     "jsonrpc": "2.0",
@@ -337,6 +334,7 @@ def mcp_handle(
                         "code": -32000,
                         "message": f"Rate limit reached (max {limit} requests/"
                         f"{RATE_WINDOW_SECONDS}s per IP, pre-auth) - please retry later.",
+                        "data": {"retry_after": RATE_WINDOW_SECONDS},
                     },
                 }
             ),
@@ -349,10 +347,7 @@ def mcp_handle(
         limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
         return {
             "statusCode": 429,
-            "headers": {
-                "Content-Type": "application/json",
-                "Retry-After": str(RATE_WINDOW_SECONDS),
-            },
+            "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
             "body": json.dumps(
                 {
                     "jsonrpc": "2.0",
@@ -361,6 +356,7 @@ def mcp_handle(
                         "code": -32000,
                         "message": f"Rate limit erreicht (max {limit} Requests/"
                         f"{RATE_WINDOW_SECONDS}s pro Token) - bitte spaeter erneut versuchen.",
+                        "data": {"retry_after": RATE_WINDOW_SECONDS},
                     },
                 }
             ),
@@ -436,7 +432,7 @@ def mcp_handle(
                     responses.append(json.loads(resp["body"]))
                 return {
                     "statusCode": 200,
-                    "headers": {"Content-Type": "application/json"},
+                    "headers": json_headers(),
                     "body": json.dumps(responses),
                 }
             if not isinstance(body, dict):
@@ -459,7 +455,7 @@ def mcp_handle(
             if result_data.pop("__notification__", False):
                 return {
                     "statusCode": 202,
-                    "headers": {"Content-Type": "application/json"},
+                    "headers": json_headers(),
                     "body": "",
                 }
             return _http_wrap(result_data)
@@ -470,7 +466,7 @@ def mcp_handle(
             )  # voller Traceback ins Log
             return {
                 "statusCode": 500,
-                "headers": {"Content-Type": "application/json"},
+                "headers": json_headers(),
                 "body": json.dumps(
                     {
                         "jsonrpc": "2.0",
@@ -482,7 +478,7 @@ def mcp_handle(
     # Standard GET-Fallback (mit Token wird Health-Status geliefert)
     return {
         "statusCode": 200,
-        "headers": {"Content-Type": "application/json"},
+        "headers": json_headers(),
         "body": json.dumps({"status": "healthy", "info": health_info}),
     }
 
