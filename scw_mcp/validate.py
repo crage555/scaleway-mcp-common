@@ -15,24 +15,26 @@ CVE_PATTERN = re.compile(r"^CVE-\d{4}-\d{4,}$")
 
 
 def env(name: str, default: str = "") -> str:
-    """Liest eine Env-Variable und entfernt umgebende Whitespaces/Newlines.
-    Secrets aus der Console enthalten haeufig ein trailing Newline; das
-    wuerde den Token-Vergleich stillschweigend scheitern lassen."""
+    """Read an env var and strip surrounding whitespace/newlines.
+    Secrets from the console often carry a trailing newline; that would
+    silently break the token comparison."""
     return (os.environ.get(name) or default).strip()
 
 
 def env_int(name: str, default: int) -> int:
-    """Env-Variable als int lesen. Bei kaputtem Wert (z.B. Tippfehler im
-    Secret) Fallback auf default + WARNING loggen statt Import-Crash mit
-    nacktem ValueError (die Function soll booten und der Fehler muss im Log
-    identifizierbar sein)."""
+    """Read an env var as int. On a broken value (e.g. typo in the secret),
+    fall back to default + log a WARNING instead of an import crash with a
+    bare ValueError (the function must boot and the error must be
+    identifiable in the log)."""
     raw = env(name)
     if not raw:
         return default
     try:
         return int(raw)
     except ValueError:
-        _log.warning("%s='%s' ist keine Ganzzahl - Fallback auf %s", name, raw, default)
+        _log.warning(
+            "%s='%s' is not an integer - falling back to %s", name, raw, default
+        )
         return default
 
 
@@ -42,7 +44,7 @@ def parse_limit(raw: object, default: int) -> int:
     try:
         limit = int(raw)
     except (TypeError, ValueError):
-        raise RuntimeError("limit muss eine Ganzzahl sein.") from None
+        raise RuntimeError("limit must be an integer.") from None
     return limit if limit > 0 else default
 
 
@@ -94,9 +96,9 @@ def wrap_result(
     offset: int | None = None,
     total: int | None = None,
 ) -> str:
-    """Einheitliche Antworthuelle: {total, [offset], truncated, results,
-    [filters], [warnings]}. offset=None -> kein offset-Feld (DAV-Reader);
-    imap-read uebergibt offset immer (Pagination)."""
+    """Uniform response envelope: {total, [offset], truncated, results,
+    [filters], [warnings]}. offset=None -> no offset field (DAV reader);
+    imap-read always passes offset (pagination)."""
     off = offset or 0
     if total is None:
         total = len(result)
@@ -136,10 +138,10 @@ def jsonrpc_error(req_id: object, code: int, message: str, status: int = 200) ->
 
 
 def cors_preflight() -> dict:
-    # bewusst OHNE Auth-Pruefung: Browser senden bei OPTIONS keine
-    # Authorization-Header. Issue #154 (SAS-5): Access-Control-Allow-Origin
-    # wird NIE gesetzt (auch nicht '*') — MCP-Clients sind server-seitig, der
-    # Browser blockiert cross-origin ohne ACAO sowieso.
+    # deliberately WITHOUT auth check: browsers send no Authorization header
+    # on OPTIONS. Issue #154 (SAS-5): Access-Control-Allow-Origin is NEVER set
+    # (not even '*') — MCP clients are server-side; the browser blocks
+    # cross-origin without ACAO anyway.
     return {
         "statusCode": 200,
         "headers": {

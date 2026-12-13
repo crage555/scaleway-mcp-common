@@ -1,20 +1,20 @@
-"""Gemeinsames MCP-Gateway (JSON-RPC ueber HTTP POST) fuer Scaleway
+"""Shared MCP gateway (JSON-RPC over HTTP POST) for Scaleway
 Serverless Functions: mcp_handle()/make_handle(). stdlib only.
 
-Verhalten:
-- OPTIONS -> CORS-Preflight (nie ACAO '*'), Payload-Limit 413, pre-auth
+Behavior:
+- OPTIONS -> CORS preflight (never ACAO '*'), payload limit 413, pre-auth
   rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
   per token (only after auth), POST: initialize/ping/tools/list/tools/call/
   resources/*, notifications/* -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
   no initialize in batch), base64 bodies.
-- GET /health ist public (ohne Token); sonst liefert GET den Health-Status.
+- GET /health is public (no token); other GET traffic returns the health status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
-  token gesetzt -> timing-sicherer Bearer + Rate-Limit.
-- unavailable_exceptions (z.B. SourceUnavailable) -> 503 + Retry-After.
-- tool_error_classes -> lesbarer JSON-RPC-Fehler -32000; ValueError nur mit
-  value_error_as_result=True als isError-Result, sonst generisches 500.
-- undeklarierte Exceptions -> generisches HTTP 500 (nie interne Details).
-- initialize echot die client-protocolVersion, Default 2025-06-18.
+  token set -> timing-safe Bearer + rate limit.
+- unavailable_exceptions (e.g. SourceUnavailable) -> 503 + Retry-After.
+- tool_error_classes -> readable JSON-RPC error -32000; ValueError only with
+  value_error_as_result=True as isError result, else generic 500.
+- undeclared exceptions -> generic HTTP 500 (never internal details).
+- initialize echoes the client protocolVersion, default 2025-06-18.
 """
 
 from __future__ import annotations
@@ -38,18 +38,17 @@ from .validate import cors_preflight, env_int, json_headers, jsonrpc_error
 
 _log = logging.getLogger(__name__)
 
-MAX_BODY_BYTES = 5_500_000  # Scaleway-Payload-Limit 6 MiB -> frueh 413
+MAX_BODY_BYTES = 5_500_000  # Scaleway payload limit 6 MiB -> early 413
 MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
-RETRY_AFTER_S = 30  # 503 Retry-After fuer unavailable_exceptions
+RETRY_AFTER_S = 30  # 503 Retry-After for unavailable_exceptions
 
 
 def _public_error(e: BaseException) -> str:
-    """SAS-10: oeffentliche Fehlermeldung fuer Backend-Ausnahmen — nur
-    Klassenname, keine Hosts/Pfade/Server-Banner (str(e) kann interne
-    Details enthalten). RuntimeError-Meldungen sind author-clean und
-    werden vom Aufrufer direkt durchgereicht."""
-    return f"Backend-Fehler ({type(e).__name__}) - Details siehe Funktions-Log."
+    """SAS-10: public error message for backend exceptions — only the class
+    name, no hosts/paths/server banners (str(e) may contain internal details).
+    RuntimeError messages are author-clean and passed through by the caller."""
+    return f"Backend error ({type(e).__name__}) - see function log for details."
 
 
 def _client_ip(event: dict) -> str:
@@ -90,10 +89,10 @@ def _dispatch(
     read_resource: Callable[[str], dict] | None,
     list_resource_templates: Callable[[], list] | None,
 ) -> dict:
-    """Eine einzelne JSON-RPC-Request -> JSON-RPC-Response-Objekt (noch ohne
-    HTTP-Hülle)."""
+    """One JSON-RPC request -> JSON-RPC response object (not yet wrapped in
+    an HTTP envelope)."""
     mcp_method = body.get("method")
-    # JSON-RPC: fehlt die id in der Request, ist sie in der Antwort null (nicht 1)
+    # JSON-RPC: if the request lacks an id, it is null in the response (not 1)
     request_id = body.get("id")
 
     def _audit(tool_label, ok, error="", args_hash=None, started=None):
@@ -181,7 +180,7 @@ def _dispatch(
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": -32602, "message": "params.uri fehlt."},
+                "error": {"code": -32602, "message": "params.uri is missing."},
             }
         started = time.monotonic()
         try:
@@ -212,7 +211,7 @@ def _dispatch(
                 "id": request_id,
                 "error": {
                     "code": -32601,
-                    "message": f"Resource nicht gefunden: {uri[:120]}",
+                    "message": f"Resource not found: {uri[:120]}",
                 },
             }
         _audit(f"resources/read {uri[:60]}", ok=True, started=started)
@@ -243,9 +242,9 @@ def _dispatch(
         _audit(
             str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
         )
-        # SAS-10 (Issue #154): Backend-Details (Hosts, Pfade, Server-Banner)
-        # nicht an den Client — RuntimeError ist author-clean und darf durch;
-        # der Rest wird gekuerzt. Voller Fehler bleibt im audit_log.
+        # SAS-10 (Issue #154): backend details (hosts, paths, server banners)
+        # not sent to the client — RuntimeError is author-clean and may pass;
+        # everything else is truncated. Full error stays in the audit log.
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
             "jsonrpc": "2.0",
@@ -254,7 +253,7 @@ def _dispatch(
         }
     except ValueError as e:
         if not value_error_as_result:
-            raise  # undeklariert -> generisches 500 (siehe aeusserer Handler)
+            raise  # undeclared -> generic 500 (see outer handler)
         _audit(
             str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
         )
@@ -270,7 +269,7 @@ def _dispatch(
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "error": {"code": -32601, "message": f"Tool {tool_name} nicht gefunden."},
+            "error": {"code": -32601, "message": f"Tool {tool_name} not found."},
         }
     _audit(str(tool_name), ok=True, args_hash=args_hash, started=started)
     # call_tool may return a plain str or a dict {"text": str, "isError"?: bool,
@@ -317,7 +316,7 @@ def mcp_handle(
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
 ) -> dict:
-    """Gemeinsames MCP-Gateway (JSON-RPC ueber HTTP POST).
+    """Shared MCP gateway (JSON-RPC over HTTP POST).
 
     Flow: OPTIONS preflight -> payload limit (413) -> GET /health public ->
     pre-auth rate limit (429 per IP) -> Bearer auth (401; token=None -> public,
@@ -335,8 +334,8 @@ def mcp_handle(
             None, -32602, "Payload too large (max ~5.5 MiB)", status=413
         )
 
-    # GET /health ist public (Monitoring ohne Token); anderer GET-Verkehr
-    # braucht wie POST einen validen Bearer.
+    # GET /health is public (monitoring without token); other GET traffic
+    # needs a valid Bearer like POST.
     path = event.get("path") or ""
     if method == "GET" and path.rstrip("/").endswith("/health"):
         return {
@@ -383,8 +382,8 @@ def mcp_handle(
                     "id": None,
                     "error": {
                         "code": -32000,
-                        "message": f"Rate limit erreicht (max {limit} Requests/"
-                        f"{RATE_WINDOW_SECONDS}s pro Token) - bitte spaeter erneut versuchen.",
+                        "message": f"Rate limit reached (max {limit} requests/"
+                        f"{RATE_WINDOW_SECONDS}s per token) - please retry later.",
                         "data": {"retry_after": RATE_WINDOW_SECONDS},
                     },
                 }
@@ -394,16 +393,16 @@ def mcp_handle(
     if method == "POST":
         try:
             try:
-                # Scaleway liefert den Body meist als String; bei
-                # isBase64Encoded ist er base64-kodiert.
+                # Scaleway usually delivers the body as a string; with
+                # isBase64Encoded it is base64-encoded.
                 body = json.loads(_decode_body(event))
             except (ValueError, RecursionError):
-                # RecursionError bei tief verschachteltem JSON ist ebenfalls
-                # ein Client-Fehler (400), kein 500.
+                # RecursionError on deeply nested JSON is also a client
+                # error (400), not a 500.
                 return jsonrpc_error(None, -32700, "Parse error", status=400)
             if isinstance(body, list):
-                # JSON-RPC-Batch: leere Liste ist invalid, Notifications
-                # (ohne id) werden aus der Antwort ausgelassen (RFC 8259/JSON-RPC)
+                # JSON-RPC batch: empty list is invalid, notifications
+                # (without id) are omitted from the response (RFC 8259/JSON-RPC)
                 if not body:
                     return jsonrpc_error(None, -32600, "Invalid request", status=400)
                 if len(body) > MAX_BATCH_ITEMS:
@@ -457,7 +456,7 @@ def mcp_handle(
                         retry_after_s=retry_after_s,
                     )
                     if resp["statusCode"] == 202:
-                        continue  # Notification im Batch -> nicht in der Antwort
+                        continue  # notification in batch -> omitted from the response
                     responses.append(json.loads(resp["body"]))
                 return {
                     "statusCode": 200,
@@ -491,8 +490,8 @@ def mcp_handle(
 
         except Exception:
             _log.exception(
-                "Unbehandelte Exception in mcp_handle"
-            )  # voller Traceback ins Log
+                "Unhandled exception in mcp_handle"
+            )  # full traceback to the log
             return {
                 "statusCode": 500,
                 "headers": json_headers(),
@@ -504,7 +503,7 @@ def mcp_handle(
                 ),
             }
 
-    # Standard GET-Fallback (mit Token wird Health-Status geliefert)
+    # Standard GET fallback (with a token the health status is returned)
     return {
         "statusCode": 200,
         "headers": json_headers(),
@@ -527,8 +526,8 @@ def make_handle(
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
 ):
-    """Factory fuer den Scaleway-Entrypoint handle(event, context) - spart das
-    identische mcp_handle-Wiring in jedem Handler (PR #150-Regression inklusive)."""
+    """Factory for the Scaleway entrypoint handle(event, context) - saves the
+    identical mcp_handle wiring in every handler (incl. PR #150 regression)."""
 
     def handle(event, context):
         return mcp_handle(

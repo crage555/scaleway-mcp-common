@@ -1,4 +1,4 @@
-"""Tests fuer scw_mcp.validate — env, paging/caps, CVE, wrap_result, jsonrpc."""
+"""Tests for scw_mcp.validate — env, paging/caps, CVE, wrap_result, jsonrpc."""
 
 import json
 import logging
@@ -42,7 +42,7 @@ def test_parse_limit(monkeypatch):
     assert parse_limit("5", 10) == 5
     assert parse_limit(0, 10) == 10
     assert parse_limit(-3, 10) == 10
-    with pytest.raises(RuntimeError, match="Ganzzahl"):
+    with pytest.raises(RuntimeError, match="must be an integer"):
         parse_limit("abc", 10)
 
 
@@ -87,7 +87,7 @@ def test_wrap_result_pagination_and_meta():
     assert out["results"] == [2, 3]
     assert out["filters"] == {"q": "x"}
     out2 = json.loads(wrap_result([1], 10))
-    assert "offset" not in out2  # offset=None -> Feld fehlt (DAV-Reader)
+    assert "offset" not in out2  # offset=None -> field omitted (DAV reader)
     assert out2["truncated"] is False
 
 
