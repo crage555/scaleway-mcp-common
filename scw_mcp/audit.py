@@ -1,22 +1,45 @@
-"""Audit-Log fuer tools/call und resources/read — ohne Credential-Bezug."""
+"""Audit log for tools/call and resources/read — no credential reference."""
 
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import json
 import logging
 
 _log = logging.getLogger(__name__)
 
 
-def audit_log(tool_name: str, ok: bool, error: str = "") -> None:
-    """Audit-Log fuer jeden tools/call: Zeitstempel, Tool-Name, Erfolg/Fehler.
-    Bewusst OHNE Token-Bezug (auch keinen Fingerprint) und ohne Argumente -
-    Cockpit-Logs sollen keine Credential-Spuren, auch keine abgeleiteten,
-    enthalten (Review-Entscheidung zu PR #123)."""
+def hash_args(args) -> str:
+    """Truncated SHA-256 of the canonical JSON of tool arguments — the log
+    records the fingerprint, never the arguments themselves."""
+    blob = json.dumps(args, sort_keys=True, default=str).encode()
+    return hashlib.sha256(blob).hexdigest()[:16]
+
+
+def audit_log(
+    tool_name: str,
+    ok: bool,
+    error: str = "",
+    request_id=None,
+    duration_ms: int | None = None,
+    args_hash: str | None = None,
+) -> None:
+    """Audit log per tools/call / resources/read: timestamp, request id, tool,
+    ok/error, duration, argument fingerprint. Never the token (not even a
+    fingerprint) and never the arguments (only their hash) — Cockpit logs must
+    not contain credential traces, not even derived ones (PR #123 decision)."""
+    fields = [f"tool={tool_name}", f"ok={ok}"]
+    if request_id is not None:
+        fields.append(f"id={request_id}")
+    if duration_ms is not None:
+        fields.append(f"dur_ms={duration_ms}")
+    if args_hash:
+        fields.append(f"args_sha256={args_hash}")
+    if error:
+        fields.append(f"error={error[:120]}")
     _log.info(
-        "AUDIT %s tool=%s ok=%s%s",
+        "AUDIT %s %s",
         _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
-        tool_name,
-        ok,
-        f" error={error[:120]}" if error else "",
+        " ".join(fields),
     )

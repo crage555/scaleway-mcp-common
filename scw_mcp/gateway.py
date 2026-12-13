@@ -23,9 +23,10 @@ import base64
 import binascii
 import json
 import logging
+import time
 from collections.abc import Callable
 
-from .audit import audit_log
+from .audit import audit_log, hash_args
 from .auth import check_auth, unauthorized
 from .ratelimit import (
     DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE,
@@ -94,6 +95,21 @@ def _dispatch(
     mcp_method = body.get("method")
     # JSON-RPC: fehlt die id in der Request, ist sie in der Antwort null (nicht 1)
     request_id = body.get("id")
+
+    def _audit(tool_label, ok, error="", args_hash=None, started=None):
+        audit_log(
+            tool_label,
+            ok=ok,
+            error=error,
+            request_id=request_id,
+            duration_ms=(
+                round((time.monotonic() - started) * 1000)
+                if started is not None
+                else None
+            ),
+            args_hash=args_hash,
+        )
+
     if isinstance(mcp_method, str) and mcp_method.startswith("notifications/"):
         return {"__notification__": True, "id": request_id}
     allowed = ["initialize", "ping", "tools/list", "tools/call"]
@@ -167,10 +183,13 @@ def _dispatch(
                 "id": request_id,
                 "error": {"code": -32602, "message": "params.uri fehlt."},
             }
+        started = time.monotonic()
         try:
             res = read_resource(uri) if read_resource else None
         except unavailable_exceptions as e:
-            audit_log(f"resources/read {uri[:60]}", ok=False, error=str(e))
+            _audit(
+                f"resources/read {uri[:60]}", ok=False, error=str(e), started=started
+            )
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -178,7 +197,9 @@ def _dispatch(
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
-            audit_log(f"resources/read {uri[:60]}", ok=False, error=str(e))
+            _audit(
+                f"resources/read {uri[:60]}", ok=False, error=str(e), started=started
+            )
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
                 "jsonrpc": "2.0",
@@ -194,7 +215,7 @@ def _dispatch(
                     "message": f"Resource nicht gefunden: {uri[:120]}",
                 },
             }
-        audit_log(f"resources/read {uri[:60]}", ok=True)
+        _audit(f"resources/read {uri[:60]}", ok=True, started=started)
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -204,10 +225,14 @@ def _dispatch(
     params = body.get("params", {})
     tool_name = params.get("name")
     tool_args = params.get("arguments") or {}
+    args_hash = hash_args(tool_args)
+    started = time.monotonic()
     try:
         text = call_tool(tool_name, tool_args, event)
     except unavailable_exceptions as e:
-        audit_log(str(tool_name), ok=False, error=str(e))
+        _audit(
+            str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
+        )
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -215,7 +240,9 @@ def _dispatch(
             "__unavailable__": retry_after_s,
         }
     except tool_error_classes as e:
-        audit_log(str(tool_name), ok=False, error=str(e))
+        _audit(
+            str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
+        )
         # SAS-10 (Issue #154): Backend-Details (Hosts, Pfade, Server-Banner)
         # nicht an den Client — RuntimeError ist author-clean und darf durch;
         # der Rest wird gekuerzt. Voller Fehler bleibt im audit_log.
@@ -228,7 +255,9 @@ def _dispatch(
     except ValueError as e:
         if not value_error_as_result:
             raise  # undeklariert -> generisches 500 (siehe aeusserer Handler)
-        audit_log(str(tool_name), ok=False, error=str(e))
+        _audit(
+            str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
+        )
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -243,7 +272,7 @@ def _dispatch(
             "id": request_id,
             "error": {"code": -32601, "message": f"Tool {tool_name} nicht gefunden."},
         }
-    audit_log(str(tool_name), ok=True)
+    _audit(str(tool_name), ok=True, args_hash=args_hash, started=started)
     # call_tool may return a plain str or a dict {"text": str, "isError"?: bool,
     # "structuredContent"?: dict} for MCP structured output (2025-06-18).
     result = {"content": [{"type": "text", "text": text}], "isError": False}
