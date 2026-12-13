@@ -3,7 +3,13 @@
 import json
 import logging
 
-from scw_mcp import check_auth, load_token, rate_limit_hit, unauthorized
+from scw_mcp import (
+    check_auth,
+    load_token,
+    preauth_rate_limit_hit,
+    rate_limit_hit,
+    unauthorized,
+)
 
 TOKEN = "t" + "x" * 40
 
@@ -59,3 +65,14 @@ def test_rate_limit_hit_window_and_disable(monkeypatch):
     assert rate_limit_hit("other-" + TOKEN) is False  # eigener Bucket pro Token
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     assert rate_limit_hit(TOKEN) is False  # deaktiviert
+
+
+def test_preauth_rate_limit_hit_window_and_disable(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "2")
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    assert preauth_rate_limit_hit("1.2.3.4") is False
+    assert preauth_rate_limit_hit("1.2.3.4") is False
+    assert preauth_rate_limit_hit("1.2.3.4") is True  # Limit erreicht
+    assert preauth_rate_limit_hit("5.6.7.8") is False  # eigene IP = eigener Bucket
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    assert preauth_rate_limit_hit("1.2.3.4") is False  # deaktiviert

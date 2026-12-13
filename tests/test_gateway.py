@@ -13,10 +13,14 @@ TOOLS = [{"name": "ping_tool", "description": "d", "inputSchema": {"type": "obje
 SERVER_INFO = {"name": "test", "version": "0.1"}
 
 
-def _event(method="POST", body="{}", auth=True, path="/", b64=False):
+def _event(
+    method="POST", body="{}", auth=True, path="/", b64=False, extra_headers=None
+):
     headers = {}
     if auth:
         headers["Authorization"] = f"Bearer {TOKEN}"
+    if extra_headers:
+        headers.update(extra_headers)
     return {
         "httpMethod": method,
         "path": path,
@@ -431,6 +435,43 @@ def test_rate_limit_429(monkeypatch):
     resp = _call(body)
     assert resp["statusCode"] == 429
     assert resp["headers"]["Retry-After"] == "60"
+
+
+def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "2")
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+
+    def call(**kw):
+        return mcp_handle(
+            _event(**kw),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    # Ohne Token zaehlt das pre-auth Limit: nach 2 Requests 429 statt 401
+    assert call(auth=False, body=body)["statusCode"] == 401
+    assert call(auth=False, body=body)["statusCode"] == 401
+    resp = call(auth=False, body=body)
+    assert resp["statusCode"] == 429
+    assert resp["headers"]["Retry-After"] == "60"
+    assert json.loads(resp["body"])["error"]["code"] == -32000
+    # /health bleibt trotz vollem pre-auth Bucket erreichbar (public Monitoring)
+    assert call(method="GET", path="/health", auth=False)["statusCode"] == 200
+    # Andere IP (erstes X-Forwarded-For) hat einen eigenen Bucket
+    assert (
+        call(
+            auth=False,
+            body=body,
+            extra_headers={"X-Forwarded-For": "203.0.113.9, 10.0.0.1"},
+        )["statusCode"]
+        == 401
+    )
 
 
 def test_make_handle_factory_wires_everything():
