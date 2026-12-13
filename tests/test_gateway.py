@@ -254,6 +254,36 @@ def test_batch_requests_and_notifications_omitted():
     assert _call("[]")["statusCode"] == 400
 
 
+def test_batch_cap_and_no_initialize_in_batch(monkeypatch):
+    from scw_mcp.gateway import MAX_BATCH_ITEMS
+
+    # 200 requests in this test must not burn the per-token or pre-auth rate limits
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+
+    big = [
+        {"jsonrpc": "2.0", "id": i, "method": "ping"}
+        for i in range(MAX_BATCH_ITEMS + 1)
+    ]
+    resp = _call(json.dumps(big))
+    assert resp["statusCode"] == 400
+    err = json.loads(resp["body"])["error"]
+    assert err["code"] == -32600
+    assert str(MAX_BATCH_ITEMS) in err["message"]
+    # exactly at the cap is allowed
+    ok = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(MAX_BATCH_ITEMS)]
+    assert _call(json.dumps(ok))["statusCode"] == 200
+    # initialize in batch -> error for exactly this item, rest of the batch ok
+    batch = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    ]
+    out = json.loads(_call(json.dumps(batch))["body"])
+    by_id = {r["id"]: r for r in out}
+    assert by_id[1]["error"]["code"] == -32600
+    assert "result" in by_id[2]
+
+
 def test_tool_error_classes_map_to_32000_runtime_passthrough():
     def call_tool(name, args, event):
         raise RuntimeError("author-clean message")
