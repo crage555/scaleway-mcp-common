@@ -5,7 +5,8 @@ Verhalten:
 - OPTIONS -> CORS-Preflight (nie ACAO '*'), Payload-Limit 413, pre-auth
   rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
   per token (only after auth), POST: initialize/ping/tools/list/tools/call/
-  resources/*, notifications/* -> 202, JSON-RPC-Batch (Liste), base64-Bodies.
+  resources/*, notifications/* -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
+  no initialize in batch), base64 bodies.
 - GET /health ist public (ohne Token); sonst liefert GET den Health-Status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
   token gesetzt -> timing-sicherer Bearer + Rate-Limit.
@@ -37,6 +38,7 @@ from .validate import cors_preflight, env_int, jsonrpc_error
 _log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 5_500_000  # Scaleway-Payload-Limit 6 MiB -> frueh 413
+MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 RETRY_AFTER_S = 30  # 503 Retry-After fuer unavailable_exceptions
 
@@ -379,8 +381,28 @@ def mcp_handle(
                 # (ohne id) werden aus der Antwort ausgelassen (RFC 8259/JSON-RPC)
                 if not body:
                     return jsonrpc_error(None, -32600, "Invalid request", status=400)
+                if len(body) > MAX_BATCH_ITEMS:
+                    return jsonrpc_error(
+                        None,
+                        -32600,
+                        f"Batch too large (max {MAX_BATCH_ITEMS} items)",
+                        status=400,
+                    )
                 responses = []
                 for item in body:
+                    if isinstance(item, dict) and item.get("method") == "initialize":
+                        # initialize is a single-request handshake, never valid in a batch
+                        responses.append(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": item.get("id"),
+                                "error": {
+                                    "code": -32600,
+                                    "message": "initialize must not be sent in a batch",
+                                },
+                            }
+                        )
+                        continue
                     if not isinstance(item, dict):
                         responses.append(
                             json.loads(
