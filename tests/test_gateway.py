@@ -257,8 +257,9 @@ def test_batch_requests_and_notifications_omitted():
 def test_batch_cap_and_no_initialize_in_batch(monkeypatch):
     from scw_mcp.gateway import MAX_BATCH_ITEMS
 
-    # 200 requests in this test must not burn the per-token rate limit
+    # 200 requests in this test must not burn the per-token or pre-auth rate limits
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
 
     big = [
         {"jsonrpc": "2.0", "id": i, "method": "ping"}
