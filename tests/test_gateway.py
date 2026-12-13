@@ -253,7 +253,7 @@ def test_batch_requests_and_notifications_omitted():
 def test_batch_cap_and_no_initialize_in_batch(monkeypatch):
     from scw_mcp.gateway import MAX_BATCH_ITEMS
 
-    # 200 Requests im Test duerfen nicht das per-Token-Rate-Limit verbrennen
+    # 200 requests in this test must not burn the per-token rate limit
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
 
     big = [
@@ -265,10 +265,10 @@ def test_batch_cap_and_no_initialize_in_batch(monkeypatch):
     err = json.loads(resp["body"])["error"]
     assert err["code"] == -32600
     assert str(MAX_BATCH_ITEMS) in err["message"]
-    # genau am Cap erlaubt
+    # exactly at the cap is allowed
     ok = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(MAX_BATCH_ITEMS)]
     assert _call(json.dumps(ok))["statusCode"] == 200
-    # initialize im Batch -> Fehler fuer genau dieses Item, Rest des Batch ok
+    # initialize in batch -> error for exactly this item, rest of the batch ok
     batch = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "id": 2, "method": "ping"},
