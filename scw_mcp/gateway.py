@@ -503,6 +503,24 @@ def mcp_handle(
                 ),
             }
 
+    # Other methods (PUT/DELETE/PATCH/...): 405 with Allow — never a silent
+    # 200 health fallback (serverless-mcp-aws pattern: explicit 405 path).
+    if method != "GET":
+        return {
+            "statusCode": 405,
+            "headers": json_headers({"Allow": "GET, POST, OPTIONS"}),
+            "body": json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32600,
+                        "message": f"Method {method} not allowed (use GET, POST, OPTIONS)",
+                    },
+                }
+            ),
+        }
+
     # Standard GET fallback (with a token the health status is returned)
     return {
         "statusCode": 200,

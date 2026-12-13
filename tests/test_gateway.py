@@ -595,6 +595,31 @@ def test_nosniff_header_on_all_json_responses(monkeypatch):
     assert resp["headers"]["X-Content-Type-Options"] == "nosniff"  # generic 500
 
 
+def test_other_methods_get_405_with_allow(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def call(method):
+        return mcp_handle(
+            _event(method=method),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    for m in ("PUT", "DELETE", "PATCH"):
+        resp = call(m)
+        assert resp["statusCode"] == 405
+        assert resp["headers"]["Allow"] == "GET, POST, OPTIONS"
+        assert resp["headers"]["X-Content-Type-Options"] == "nosniff"
+        assert json.loads(resp["body"])["error"]["code"] == -32600
+    # GET without /health path still returns health status (unchanged)
+    assert call("GET")["statusCode"] == 200
+
+
 def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     import logging
 
