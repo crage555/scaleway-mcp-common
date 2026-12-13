@@ -7,7 +7,7 @@ import json
 import logging
 import os
 
-from .validate import env
+from .validate import env, json_headers
 
 _log = logging.getLogger(__name__)
 
@@ -55,10 +55,7 @@ def check_auth(event: dict, token: str) -> bool:
 def unauthorized() -> dict:
     return {
         "statusCode": 401,
-        "headers": {
-            "Content-Type": "application/json",
-            "WWW-Authenticate": 'Bearer realm="mcp"',
-        },
+        "headers": json_headers({"WWW-Authenticate": 'Bearer realm="mcp"'}),
         "body": json.dumps(
             {"jsonrpc": "2.0", "error": {"code": -32000, "message": "Unauthorized"}}
         ),
