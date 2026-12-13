@@ -6,8 +6,8 @@ Module layout:
 - gateway:   mcp_handle/make_handle (initialize/ping/tools/resources, batch,
              base64, 413, 503+Retry-After, GET /health public, optional auth)
 - auth:      load_token/check_auth/unauthorized (timing-sicher, fail-closed)
-- ratelimit: rate_limit_hit (sliding window pro Token, nur nach Auth),
-             preauth_rate_limit_hit (sliding window pro Client-IP, vor der Auth)
+- ratelimit: rate_limit_hit (sliding window per token, only after auth),
+             preauth_rate_limit_hit (sliding window per client IP, before auth)
 - http:      TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls
 - validate:  env/env_int/parse_limit/validate_limit_offset/validate_cap/
              wrap_result/jsonrpc_error/cors_preflight/normalize_cve

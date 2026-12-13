@@ -3,8 +3,8 @@ Serverless Functions: mcp_handle()/make_handle(). stdlib only.
 
 Verhalten:
 - OPTIONS -> CORS-Preflight (nie ACAO '*'), Payload-Limit 413, pre-auth
-  Rate-Limit 429 pro Client-IP (vor der Auth), Bearer-Auth 401, Rate-Limit 429
-  pro Token (nur nach Auth), POST: initialize/ping/tools/list/tools/call/
+  rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
+  per token (only after auth), POST: initialize/ping/tools/list/tools/call/
   resources/*, notifications/* -> 202, JSON-RPC-Batch (Liste), base64-Bodies.
 - GET /health ist public (ohne Token); sonst liefert GET den Health-Status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
@@ -50,9 +50,9 @@ def _public_error(e: BaseException) -> str:
 
 
 def _client_ip(event: dict) -> str:
-    """Client-IP fuer das pre-auth Rate-Limit: erstes X-Forwarded-For (Gateway),
-    sonst requestContext.http.sourceIp, sonst 'unknown' (gemeinsamer Bucket -
-    wer die IP verschweigt, landet nicht in einem offenen Loch)."""
+    """Client IP for the pre-auth rate limit: first X-Forwarded-For entry
+    (gateway), else requestContext.http.sourceIp, else 'unknown' (shared bucket -
+    withholding the IP does not open a hole)."""
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     xff = headers.get("x-forwarded-for", "")
     if xff:
@@ -288,10 +288,10 @@ def mcp_handle(
 ) -> dict:
     """Gemeinsames MCP-Gateway (JSON-RPC ueber HTTP POST).
 
-    Ablauf: OPTIONS-Preflight -> Payload-Limit (413) -> GET /health public ->
-    pre-auth Rate-Limit (429 pro IP) -> Bearer-Auth (401; token=None -> public,
-    token="" -> fail-closed) -> Rate-Limit (429, nur nach Auth) -> POST (einzel
-    oder Batch).
+    Flow: OPTIONS preflight -> payload limit (413) -> GET /health public ->
+    pre-auth rate limit (429 per IP) -> Bearer auth (401; token=None -> public,
+    token="" -> fail-closed) -> rate limit (429, only after auth) -> POST (single
+    or batch).
     """
     method = event.get("httpMethod", "GET")
 
@@ -314,9 +314,9 @@ def mcp_handle(
             "body": json.dumps({"status": "healthy", "info": health_info}),
         }
 
-    # Pre-auth Rate-Limit pro Client-IP VOR der Auth (blowhorn-Pattern):
-    # schuetzt fail-closed/public-Modus vor 401-Floods. /health oben bleibt
-    # davon ausgenommen (Monitoring ohne Token).
+    # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
+    # protects fail-closed/public mode from 401 floods. /health above stays
+    # exempt (monitoring without token).
     if preauth_rate_limit_hit(_client_ip(event)):
         limit = env_int(
             "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
@@ -333,8 +333,8 @@ def mcp_handle(
                     "id": None,
                     "error": {
                         "code": -32000,
-                        "message": f"Rate limit erreicht (max {limit} Requests/"
-                        f"{RATE_WINDOW_SECONDS}s pro IP, vor Auth) - bitte spaeter erneut versuchen.",
+                        "message": f"Rate limit reached (max {limit} requests/"
+                        f"{RATE_WINDOW_SECONDS}s per IP, pre-auth) - please retry later.",
                     },
                 }
             ),

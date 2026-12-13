@@ -75,4 +75,4 @@ def test_preauth_rate_limit_hit_window_and_disable(monkeypatch):
     assert preauth_rate_limit_hit("1.2.3.4") is True  # Limit erreicht
     assert preauth_rate_limit_hit("5.6.7.8") is False  # eigene IP = eigener Bucket
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
-    assert preauth_rate_limit_hit("1.2.3.4") is False  # deaktiviert
+    assert preauth_rate_limit_hit("1.2.3.4") is False  # disabled

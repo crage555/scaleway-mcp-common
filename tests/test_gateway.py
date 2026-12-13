@@ -454,16 +454,16 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
         )
 
     body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
-    # Ohne Token zaehlt das pre-auth Limit: nach 2 Requests 429 statt 401
+    # Without a token the pre-auth limit counts: after 2 requests 429 instead of 401
     assert call(auth=False, body=body)["statusCode"] == 401
     assert call(auth=False, body=body)["statusCode"] == 401
     resp = call(auth=False, body=body)
     assert resp["statusCode"] == 429
     assert resp["headers"]["Retry-After"] == "60"
     assert json.loads(resp["body"])["error"]["code"] == -32000
-    # /health bleibt trotz vollem pre-auth Bucket erreichbar (public Monitoring)
+    # /health stays reachable despite a full pre-auth bucket (public monitoring)
     assert call(method="GET", path="/health", auth=False)["statusCode"] == 200
-    # Andere IP (erstes X-Forwarded-For) hat einen eigenen Bucket
+    # A different IP (first X-Forwarded-For entry) gets its own bucket
     assert (
         call(
             auth=False,
