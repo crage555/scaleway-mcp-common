@@ -1,4 +1,4 @@
-"""Bearer-Token-Auth (timing-sicher) und Token-Laden aus Env. stdlib only."""
+"""Bearer token auth (timing-safe) and token loading from env. stdlib only."""
 
 from __future__ import annotations
 
@@ -12,19 +12,19 @@ from .validate import env, json_headers
 _log = logging.getLogger(__name__)
 
 MIN_TOKEN_LENGTH = (
-    32  # Mindestlaenge fuer MCP-Bearer-Tokens (Warnung darunter, PR #124)
+    32  # minimum length for MCP bearer tokens (warning below this, PR #124)
 )
 
 
 def load_token(primary: str, fallback: str = "MCP_TOKEN") -> str:
-    """Bearer-Token aus Env laden (primary mit Fallback). Warnt bei
-    Nicht-ASCII-Zeichen: die sind im Authorization-Header nicht darstellbar
-    und wuerden den Vergleich je nach Client-Kodierung nie matchen lassen."""
+    """Load bearer token from env (primary with fallback). Warns on
+    non-ASCII characters: they are not representable in the Authorization
+    header and would never match depending on client encoding."""
     token = env(primary) or env(fallback)
     if token and len(token) < MIN_TOKEN_LENGTH:
         _log.warning(
-            "%s ist nur %d Zeichen (< %d) - bitte ein Token mit mind. %d Byte "
-            "Zufall setzen (openssl rand -hex 32)",
+            "%s is only %d chars (< %d) - please set a token with at least %d bytes "
+            "of randomness (openssl rand -hex 32)",
             primary if os.environ.get(primary) else fallback,
             len(token),
             MIN_TOKEN_LENGTH,
@@ -33,17 +33,17 @@ def load_token(primary: str, fallback: str = "MCP_TOKEN") -> str:
     if token and not token.isascii():
         name = primary if os.environ.get(primary) else fallback
         _log.warning(
-            "%s enthaelt Nicht-ASCII-Zeichen - Token auf ASCII begrenzen (a-z A-Z 0-9)",
+            "%s contains non-ASCII characters - restrict the token to ASCII (a-z A-Z 0-9)",
             name,
         )
     return token
 
 
 def check_auth(event: dict, token: str) -> bool:
-    """Prueft den Authorization: Bearer <token> Header (timing-sicher).
-    Das Scheme ist case-insensitiv (RFC 9110); das Token wird exakt verglichen."""
+    """Check the Authorization: Bearer <token> header (timing-safe).
+    The scheme is case-insensitive (RFC 9110); the token is compared exactly."""
     if not token:
-        return False  # kein Token konfiguriert -> sicherheitshalber ablehnen
+        return False  # no token configured -> reject to be safe
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     auth = headers.get("authorization", "")
     if auth[:7].lower() != "bearer ":
