@@ -17,7 +17,7 @@ Module layout:
 
 from __future__ import annotations
 
-from .audit import audit_log
+from .audit import audit_log, hash_args
 from .auth import MIN_TOKEN_LENGTH, check_auth, load_token, unauthorized
 from .cache import BlobSource, LoadingGuard, SourceUnavailable, TTLCache
 from .gateway import (
@@ -73,6 +73,7 @@ __all__ = [
     "env",
     "env_int",
     "fetch_urls",
+    "hash_args",
     "http_open",
     "json_headers",
     "jsonrpc_error",

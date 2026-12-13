@@ -595,6 +595,34 @@ def test_nosniff_header_on_all_json_responses(monkeypatch):
     assert resp["headers"]["X-Content-Type-Options"] == "nosniff"  # generic 500
 
 
+def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
+    import logging
+
+    from scw_mcp.audit import hash_args
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    caplog.set_level(logging.INFO)
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": {"name": "ping_tool", "arguments": {"q": "secret-value"}},
+        }
+    )
+    _call(body)
+    records = [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("AUDIT")
+    ]
+    assert records
+    msg = records[0]
+    assert "id=42" in msg
+    assert "dur_ms=" in msg
+    assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
+    assert "secret-value" not in msg  # arguments never in plaintext
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
