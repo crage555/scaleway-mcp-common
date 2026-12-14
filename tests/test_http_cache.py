@@ -1,4 +1,4 @@
-"""Tests fuer scw_mcp.http (SSRF-Redirect-Schutz, fetch_urls) und scw_mcp.cache."""
+"""Tests for scw_mcp.http (SSRF redirect protection, fetch_urls) and scw_mcp.cache."""
 
 import urllib.request
 
@@ -18,9 +18,9 @@ from scw_mcp import http as http_mod
 def test_same_origin_redirect_handler_blocks_cross_origin():
     handler = SameOriginRedirectHandler()
     req = urllib.request.Request("https://dav.example.com/cal/")
-    with pytest.raises(RuntimeError, match="fremde Origin"):
+    with pytest.raises(RuntimeError, match="foreign origin"):
         handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/x")
-    # gleiche Origin darf durch
+    # same origin is allowed
     assert (
         handler.redirect_request(
             req, None, 302, "Found", {}, "https://dav.example.com/cal/other"
@@ -78,7 +78,7 @@ def test_ttl_cache_expiry_and_maxsize(monkeypatch):
     assert cache.get("a") is None
     assert cache.get_any("a") == (1, True)  # stale
     cache.set("b", 2)
-    cache.set("c", 3)  # maxsize=2 -> a wird verdraengt
+    cache.set("c", 3)  # maxsize=2 -> a is evicted
     assert "a" not in cache and len(cache) == 2
 
 
@@ -103,12 +103,12 @@ def test_blob_source_cold_start_stale_and_loading():
     )
     with pytest.raises(SourceUnavailable, match="not loaded yet"):
         src.ensure()
-    # jetzt erfolgreich laden
+    # now load successfully
     state["fail"] = False
     value, stale = src.ensure()
     assert value == "data" and stale is False
-    assert src.ensure() == ("data", False)  # aus dem Cache
-    # stale fallback: Cache wert + fetch schlaegt fehl
+    assert src.ensure() == ("data", False)  # from the cache
+    # stale fallback: cached value + fetch fails
     src.cache.expire("kev")
     state["fail"] = True
     value, stale = src.ensure()

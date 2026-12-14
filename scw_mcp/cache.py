@@ -1,5 +1,5 @@
-"""TTL-Cache, Loading-Guard und Blob-Quelle fuer lazily geladene Datenbloebe
-(z.B. KEV/EPSF-Indizes) mit stale-Fallback. stdlib only."""
+"""TTL cache, loading guard and blob source for lazily loaded data blobs
+(e.g. KEV/EPSS indexes) with stale fallback. stdlib only."""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ class TTLCache:
 
 
 class LoadingGuard:
-    """Keys currently being loaded (cold start); enter() returns False if the key
-    is already loading so duplicate loads raise instead of piling up."""
+    """Keys currently being loaded (cold start); enter() returns False if the
+    key is already loading, so duplicate loads raise instead of piling up."""
 
     def __init__(self):
         self._loading = set()

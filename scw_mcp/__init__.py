@@ -5,13 +5,13 @@ HTTP, validation helpers, audit log, TTL cache / blob sources.
 Module layout:
 - gateway:   mcp_handle/make_handle (initialize/ping/tools/resources, batch,
              base64, 413, 503+Retry-After, GET /health public, optional auth)
-- auth:      load_token/check_auth/unauthorized (timing-sicher, fail-closed)
+- auth:      load_token/check_auth/unauthorized (timing-safe, fail-closed)
 - ratelimit: rate_limit_hit (sliding window per token, only after auth),
              preauth_rate_limit_hit (sliding window per client IP, before auth)
 - http:      TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls
 - validate:  env/env_int/parse_limit/validate_limit_offset/validate_cap/
              wrap_result/jsonrpc_error/cors_preflight/normalize_cve
-- audit:     audit_log (ohne Token-Bezug)
+- audit:     audit_log (no token reference)
 - cache:     TTLCache/LoadingGuard/BlobSource/SourceUnavailable
 """
 

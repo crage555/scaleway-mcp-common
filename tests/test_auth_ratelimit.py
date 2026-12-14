@@ -1,4 +1,4 @@
-"""Tests fuer scw_mcp.auth + scw_mcp.ratelimit."""
+"""Tests for scw_mcp.auth + scw_mcp.ratelimit."""
 
 import json
 import logging
@@ -48,12 +48,12 @@ def test_load_token_fallback_and_warnings(monkeypatch, caplog):
     # zu kurzes Token -> Warnung
     monkeypatch.setenv("MCP_TOKEN_PRIMARY", "short")
     assert load_token("MCP_TOKEN_PRIMARY") == "short"
-    assert any("nur 5 Zeichen" in r.getMessage() for r in caplog.records)
-    # Nicht-ASCII -> Warnung
+    assert any("is only 5 chars" in r.getMessage() for r in caplog.records)
+    # non-ASCII -> warning
     caplog.clear()
     monkeypatch.setenv("MCP_TOKEN_PRIMARY", "tok€n" + "x" * 40)
     assert load_token("MCP_TOKEN_PRIMARY") == "tok€n" + "x" * 40
-    assert any("Nicht-ASCII" in r.getMessage() for r in caplog.records)
+    assert any("non-ASCII" in r.getMessage() for r in caplog.records)
 
 
 def test_rate_limit_hit_window_and_disable(monkeypatch):
@@ -64,7 +64,7 @@ def test_rate_limit_hit_window_and_disable(monkeypatch):
     assert rate_limit_hit(TOKEN) is True  # Limit erreicht
     assert rate_limit_hit("other-" + TOKEN) is False  # eigener Bucket pro Token
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
-    assert rate_limit_hit(TOKEN) is False  # deaktiviert
+    assert rate_limit_hit(TOKEN) is False  # disabled
 
 
 def test_preauth_rate_limit_hit_window_and_disable(monkeypatch):
