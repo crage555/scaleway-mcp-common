@@ -651,6 +651,58 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     assert "secret-value" not in msg  # arguments never in plaintext
 
 
+def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("MCP_PUBLIC_BASE_URL", "https://mcp.example.com")
+    monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
+
+    def call(**kw):
+        return mcp_handle(
+            _event(**kw),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    # public metadata document (no token)
+    r = call(method="GET", path="/.well-known/oauth-protected-resource", auth=False)
+    assert r["statusCode"] == 200
+    meta = json.loads(r["body"])
+    assert meta["resource"] == "https://mcp.example.com"
+    assert meta["authorization_servers"] == ["https://auth.example.com"]
+    assert meta["bearer_methods_supported"] == ["header"]
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    # 401 challenge points at the metadata URL
+    r = call(auth=False, body="{}")
+    assert r["statusCode"] == 401
+    assert (
+        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
+        in r["headers"]["WWW-Authenticate"]
+    )
+    # without env: base URL falls back to the Host header
+    monkeypatch.delenv("MCP_PUBLIC_BASE_URL")
+    monkeypatch.delenv("MCP_AUTHORIZATION_SERVER")
+    r = call(
+        auth=False, body="{}", extra_headers={"Host": "fn-123.functions.example.com"}
+    )
+    assert (
+        'resource_metadata="https://fn-123.functions.example.com/.well-known/oauth-protected-resource"'
+        in r["headers"]["WWW-Authenticate"]
+    )
+    r = call(
+        method="GET",
+        path="/.well-known/oauth-protected-resource",
+        auth=False,
+        extra_headers={"Host": "fn-123.functions.example.com"},
+    )
+    assert json.loads(r["body"])["resource"] == "https://fn-123.functions.example.com"
+    assert "authorization_servers" not in json.loads(r["body"])
+
+
 def test_initialize_negotiates_protocol_version(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
@@ -693,6 +745,96 @@ def test_mcp_protocol_version_header_check(monkeypatch):
     # header lookup case-insensitive; absent header allowed (backwards compat)
     assert call({"mcp-protocol-version": "2025-06-18"})["statusCode"] == 200
     assert call()["statusCode"] == 200
+
+
+def _call_with_prompts(body, **kw):
+    monkeypatch = kw.pop("monkeypatch")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    return mcp_handle(
+        _event(body=body, **kw),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+        list_prompts=lambda: [{"name": "greet", "description": "Greeting"}],
+        get_prompt=lambda name, args: (
+            {
+                "description": "Greeting",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"hi {args.get('who', '?')}",
+                        },
+                    }
+                ],
+            }
+            if name == "greet"
+            else None
+        ),
+    )
+
+
+def test_prompts_list_and_get(monkeypatch):
+    r = _call_with_prompts(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "prompts/list"}),
+        monkeypatch=monkeypatch,
+    )
+    assert json.loads(r["body"])["result"]["prompts"][0]["name"] == "greet"
+    # initialize advertises the prompts capability
+    r = _call_with_prompts(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        monkeypatch=monkeypatch,
+    )
+    assert "prompts" in json.loads(r["body"])["result"]["capabilities"]
+    # prompts/get ok
+    r = _call_with_prompts(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "prompts/get",
+                "params": {"name": "greet", "arguments": {"who": "ada"}},
+            }
+        ),
+        monkeypatch=monkeypatch,
+    )
+    res = json.loads(r["body"])["result"]
+    assert res["messages"][0]["content"]["text"] == "hi ada"
+    # unknown prompt -> -32601
+    r = _call_with_prompts(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "prompts/get",
+                "params": {"name": "nope"},
+            }
+        ),
+        monkeypatch=monkeypatch,
+    )
+    assert json.loads(r["body"])["error"]["code"] == -32601
+    # missing name -> -32602
+    r = _call_with_prompts(
+        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "prompts/get", "params": {}}),
+        monkeypatch=monkeypatch,
+    )
+    assert json.loads(r["body"])["error"]["code"] == -32602
+
+
+def test_prompts_not_advertised_without_callbacks(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    r = _call(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    )
+    assert "prompts" not in json.loads(r["body"])["result"]["capabilities"]
+    r = _call(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"}))
+    assert json.loads(r["body"])["error"]["code"] == -32601  # method not found
 
 
 def test_make_handle_factory_wires_everything():
