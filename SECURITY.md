@@ -15,16 +15,28 @@ caching. Security-relevant properties:
 
 - **Auth**: Bearer tokens are compared timing-safe (`hmac.compare_digest`);
   an empty configured token fails closed (401). `token=None` explicitly
-  opts into a public endpoint.
-- **Rate limit**: sliding window per token, counted only after successful
-  auth (401 requests do not count).
+  opts into a public endpoint. 401 carries `WWW-Authenticate: Bearer`. Token
+  hygiene (min length, ASCII-only) is warned about at load time.
+- **Rate limit**: two in-memory sliding windows — pre-auth per client IP
+  (`PREAUTH_RATE_LIMIT_PER_MINUTE`, default 120/60s, protects against
+  401-floods before auth) and per token after successful auth
+  (`RATE_LIMIT_PER_MINUTE`, default 60/60s). Buckets are keyed by SHA-256
+  hash, never plaintext. 429 responses carry both the HTTP `Retry-After`
+  header and a machine-readable `error.data.retry_after`. JSON-RPC batches
+  are capped at 100 items and `initialize` is rejected inside a batch
+  (CPU-DoS protection).
 - **HTTP**: TLS 1.2+ enforced, certificate verification on, redirects to a
   different origin are rejected (no credential leak via redirect).
 - **Error handling**: undeclared exceptions return a generic HTTP 500 —
   internal details (hosts, paths, banners) never reach the client.
   `RuntimeError` messages are treated as author-clean and passed through.
-- **Audit log**: contains timestamp, tool name and ok/error only — never
-  tokens, fingerprints or arguments.
+  Method handling is explicit: 405 + `Allow` for non GET/POST/OPTIONS,
+  413 for oversized payloads, 400 for malformed/deeply-nested JSON,
+  503 + `Retry-After` for unavailable backends. Every JSON response carries
+  `X-Content-Type-Options: nosniff`.
+- **Audit log**: contains timestamp, request id, tool name, ok/error,
+  duration and a truncated SHA-256 fingerprint of the arguments — never
+  tokens and never arguments in plaintext.
 - **CORS**: `Access-Control-Allow-Origin` is never set (not even `*`).
 - **Dependencies**: none at runtime (stdlib only); test tooling is
   hash-pinned in `requirements-test.txt`.
