@@ -648,6 +648,22 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     assert "secret-value" not in msg  # arguments never in plaintext
 
 
+def test_initialize_negotiates_protocol_version(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def init(version):
+        params = {"protocolVersion": version} if version is not None else {}
+        body = json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}
+        )
+        return json.loads(_call(body)["body"])["result"]["protocolVersion"]
+
+    assert init("2025-06-18") == "2025-06-18"  # supported -> echoed
+    assert init("1999-01-01") == "2025-06-18"  # unsupported -> newest supported
+    assert init(None) == "2025-06-18"  # missing -> default
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
