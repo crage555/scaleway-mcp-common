@@ -17,6 +17,8 @@ Behavior:
 - initialize negotiates protocolVersion: echoes the client version only if
   supported (SUPPORTED_PROTOCOL_VERSIONS), else answers with the newest
   supported one (default 2025-06-18).
+- POST requests with an MCP-Protocol-Version header are checked: unsupported
+  version -> 400 / JSON-RPC -32020 (header absent stays allowed).
 - RFC 9728: GET /.well-known/oauth-protected-resource is public and serves the
   resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
   at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
@@ -506,6 +508,20 @@ def mcp_handle(
         }
 
     if method == "POST":
+        # MCP spec 2025-06-18: clients SHOULD send MCP-Protocol-Version on
+        # requests after initialize; a present-but-unsupported version is a
+        # 400 (JSON-RPC -32020). Absent header stays allowed (backwards compat).
+        # Pattern: darrshangovender/mcp-gateway negotiation.py, serverless-mcp-aws.
+        pv = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get(
+            "mcp-protocol-version"
+        )
+        if pv is not None and pv not in SUPPORTED_PROTOCOL_VERSIONS:
+            return jsonrpc_error(
+                None,
+                -32020,
+                f"Unsupported MCP-Protocol-Version: {pv} (supported: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)})",
+                status=400,
+            )
         try:
             try:
                 # Scaleway usually delivers the body as a string; with
