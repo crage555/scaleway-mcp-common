@@ -3,7 +3,7 @@ Serverless Functions: JSON-RPC gateway, Bearer-Auth, rate limit, hardened
 HTTP, validation helpers, audit log, TTL cache / blob sources.
 
 Module layout:
-- gateway:   mcp_handle/make_handle (initialize/ping/tools/resources, batch,
+- gateway:   mcp_handle/make_handle (initialize/ping/tools/resources/prompts, batch,
              base64, 413, 503+Retry-After, GET /health public, optional auth)
 - auth:      load_token/check_auth/unauthorized (timing-safe, fail-closed)
 - ratelimit: rate_limit_hit (sliding window per token, only after auth),
