@@ -837,6 +837,45 @@ def test_prompts_not_advertised_without_callbacks(monkeypatch):
     assert json.loads(r["body"])["error"]["code"] == -32601  # method not found
 
 
+def test_logging_setlevel_and_notifications_initialized(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    # logging capability advertised
+    r = _call(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    )
+    assert "logging" in json.loads(r["body"])["result"]["capabilities"]
+    # valid level -> 200 {}
+    r = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "logging/setLevel",
+                "params": {"level": "debug"},
+            }
+        )
+    )
+    assert r["statusCode"] == 200
+    assert json.loads(r["body"])["result"] == {}
+    # invalid level -> -32602
+    r = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "logging/setLevel",
+                "params": {"level": "verbose"},
+            }
+        )
+    )
+    assert json.loads(r["body"])["error"]["code"] == -32602
+    # notifications/initialized -> 202 (correctly acknowledged, no result body)
+    r = _call(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+    assert r["statusCode"] == 202
+    assert r["body"] == ""
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
