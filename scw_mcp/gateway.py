@@ -14,7 +14,9 @@ Behavior:
 - tool_error_classes -> readable JSON-RPC error -32000; ValueError only with
   value_error_as_result=True as isError result, else generic 500.
 - undeclared exceptions -> generic HTTP 500 (never internal details).
-- initialize echoes the client protocolVersion, default 2025-06-18.
+- initialize negotiates protocolVersion: echoes the client version only if
+  supported (SUPPORTED_PROTOCOL_VERSIONS), else answers with the newest
+  supported one (default 2025-06-18).
 - RFC 9728: GET /.well-known/oauth-protected-resource is public and serves the
   resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
   at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
@@ -45,6 +47,9 @@ _log = logging.getLogger(__name__)
 MAX_BODY_BYTES = 5_500_000  # Scaleway payload limit 6 MiB -> early 413
 MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+# versions this gateway actually implements (newest first); initialize echoes
+# the client version only if listed here, else answers with the newest
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18",)
 RETRY_AFTER_S = 30  # 503 Retry-After for unavailable_exceptions
 
 
@@ -146,16 +151,19 @@ def _dispatch(
     if mcp_method == "initialize":
         params = body.get("params") or {}
         requested = params.get("protocolVersion")
+        # negotiate: echo the client version only if supported, else answer
+        # with the newest supported version (MCP spec: server MUST reply with
+        # a version it supports, never a blind echo)
+        negotiated = (
+            requested
+            if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS
+            else DEFAULT_PROTOCOL_VERSION
+        )
         return {
             "jsonrpc": "2.0",
             "id": request_id,
             "result": {
-                # client-protocolVersion echoen, sonst Default
-                "protocolVersion": (
-                    requested
-                    if isinstance(requested, str) and requested
-                    else DEFAULT_PROTOCOL_VERSION
-                ),
+                "protocolVersion": negotiated,
                 "capabilities": (
                     {"tools": {}, "resources": {}}
                     if (

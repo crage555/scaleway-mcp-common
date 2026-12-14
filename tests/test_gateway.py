@@ -137,14 +137,17 @@ def test_wrong_token_401():
     assert resp["statusCode"] == 401
 
 
-def test_initialize_echoes_protocol_version_and_default():
+def test_initialize_negotiates_unsupported_version_to_default():
     body = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "initialize",
-        "params": {"protocolVersion": "2024-11-05"},
+        "params": {"protocolVersion": "2024-11-05"},  # not supported -> default
     }
-    assert _rpc(_call(json.dumps(body)))["result"]["protocolVersion"] == "2024-11-05"
+    assert (
+        _rpc(_call(json.dumps(body)))["result"]["protocolVersion"]
+        == DEFAULT_PROTOCOL_VERSION
+    )
     body = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
     assert (
         _rpc(_call(json.dumps(body)))["result"]["protocolVersion"]
@@ -698,6 +701,22 @@ def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
     )
     assert json.loads(r["body"])["resource"] == "https://fn-123.functions.example.com"
     assert "authorization_servers" not in json.loads(r["body"])
+
+
+def test_initialize_negotiates_protocol_version(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def init(version):
+        params = {"protocolVersion": version} if version is not None else {}
+        body = json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}
+        )
+        return json.loads(_call(body)["body"])["result"]["protocolVersion"]
+
+    assert init("2025-06-18") == "2025-06-18"  # supported -> echoed
+    assert init("1999-01-01") == "2025-06-18"  # unsupported -> newest supported
+    assert init(None) == "2025-06-18"  # missing -> default
 
 
 def test_make_handle_factory_wires_everything():
