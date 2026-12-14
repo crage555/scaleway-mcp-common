@@ -137,14 +137,17 @@ def test_wrong_token_401():
     assert resp["statusCode"] == 401
 
 
-def test_initialize_echoes_protocol_version_and_default():
+def test_initialize_negotiates_unsupported_version_to_default():
     body = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "initialize",
-        "params": {"protocolVersion": "2024-11-05"},
+        "params": {"protocolVersion": "2024-11-05"},  # not supported -> default
     }
-    assert _rpc(_call(json.dumps(body)))["result"]["protocolVersion"] == "2024-11-05"
+    assert (
+        _rpc(_call(json.dumps(body)))["result"]["protocolVersion"]
+        == DEFAULT_PROTOCOL_VERSION
+    )
     body = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
     assert (
         _rpc(_call(json.dumps(body)))["result"]["protocolVersion"]
