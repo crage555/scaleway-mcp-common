@@ -1,4 +1,4 @@
-"""Tests fuer scw_mcp.gateway — mcp_handle/make_handle inkl. Batch, base64,
+"""Tests for scw_mcp.gateway — mcp_handle/make_handle incl. batch, base64,
 503/Retry-After, value_error_as_result, public /health, optional auth."""
 
 import base64
@@ -247,7 +247,7 @@ def test_batch_requests_and_notifications_omitted():
     resp = _call(json.dumps(batch))
     out = json.loads(resp["body"])
     assert isinstance(out, list)
-    assert len(out) == 3  # Notification ohne id fehlt in der Antwort
+    assert len(out) == 3  # notification without id is omitted from the response
     ids = [r.get("id") for r in out]
     assert 1 in ids and 2 in ids and None in ids
     # leere Batch-Liste -> 400
