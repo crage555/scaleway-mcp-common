@@ -651,6 +651,58 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     assert "secret-value" not in msg  # arguments never in plaintext
 
 
+def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("MCP_PUBLIC_BASE_URL", "https://mcp.example.com")
+    monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
+
+    def call(**kw):
+        return mcp_handle(
+            _event(**kw),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    # public metadata document (no token)
+    r = call(method="GET", path="/.well-known/oauth-protected-resource", auth=False)
+    assert r["statusCode"] == 200
+    meta = json.loads(r["body"])
+    assert meta["resource"] == "https://mcp.example.com"
+    assert meta["authorization_servers"] == ["https://auth.example.com"]
+    assert meta["bearer_methods_supported"] == ["header"]
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    # 401 challenge points at the metadata URL
+    r = call(auth=False, body="{}")
+    assert r["statusCode"] == 401
+    assert (
+        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
+        in r["headers"]["WWW-Authenticate"]
+    )
+    # without env: base URL falls back to the Host header
+    monkeypatch.delenv("MCP_PUBLIC_BASE_URL")
+    monkeypatch.delenv("MCP_AUTHORIZATION_SERVER")
+    r = call(
+        auth=False, body="{}", extra_headers={"Host": "fn-123.functions.example.com"}
+    )
+    assert (
+        'resource_metadata="https://fn-123.functions.example.com/.well-known/oauth-protected-resource"'
+        in r["headers"]["WWW-Authenticate"]
+    )
+    r = call(
+        method="GET",
+        path="/.well-known/oauth-protected-resource",
+        auth=False,
+        extra_headers={"Host": "fn-123.functions.example.com"},
+    )
+    assert json.loads(r["body"])["resource"] == "https://fn-123.functions.example.com"
+    assert "authorization_servers" not in json.loads(r["body"])
+
+
 def test_initialize_negotiates_protocol_version(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
