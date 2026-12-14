@@ -52,10 +52,16 @@ def check_auth(event: dict, token: str) -> bool:
     return hmac.compare_digest(presented.encode(), token.encode())
 
 
-def unauthorized() -> dict:
+def unauthorized(resource_metadata: str | None = None) -> dict:
+    """401 with WWW-Authenticate. If resource_metadata is given, the challenge
+    carries `resource_metadata="<url>"` per RFC 9728 so OAuth-capable clients
+    can discover the protected-resource metadata document."""
+    challenge = 'Bearer realm="mcp"'
+    if resource_metadata:
+        challenge += f', resource_metadata="{resource_metadata}"'
     return {
         "statusCode": 401,
-        "headers": json_headers({"WWW-Authenticate": 'Bearer realm="mcp"'}),
+        "headers": json_headers({"WWW-Authenticate": challenge}),
         "body": json.dumps(
             {"jsonrpc": "2.0", "error": {"code": -32000, "message": "Unauthorized"}}
         ),
