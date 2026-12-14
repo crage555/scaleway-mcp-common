@@ -5,7 +5,8 @@ Behavior:
 - OPTIONS -> CORS preflight (never ACAO '*'), payload limit 413, pre-auth
   rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
   per token (only after auth), POST: initialize/ping/tools/list/tools/call/
-  resources/*, notifications/* -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
+  resources/*, prompts/*, logging/setLevel, notifications/* (incl. initialized)
+  -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
   no initialize in batch), base64 bodies.
 - GET /health is public (no token); other GET traffic returns the health status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
@@ -134,7 +135,7 @@ def _dispatch(
 
     if isinstance(mcp_method, str) and mcp_method.startswith("notifications/"):
         return {"__notification__": True, "id": request_id}
-    allowed = ["initialize", "ping", "tools/list", "tools/call"]
+    allowed = ["initialize", "ping", "tools/list", "tools/call", "logging/setLevel"]
     if (
         list_resources is not None
         or read_resource is not None
@@ -165,7 +166,7 @@ def _dispatch(
             if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS
             else DEFAULT_PROTOCOL_VERSION
         )
-        caps: dict = {"tools": {}}
+        caps: dict = {"tools": {}, "logging": {}}
         if (
             list_resources is not None
             or read_resource is not None
@@ -184,6 +185,27 @@ def _dispatch(
             },
         }
     if mcp_method == "ping":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {}}
+    if mcp_method == "logging/setLevel":
+        # MCP spec: client sets the server log level (RFC 5424 severities)
+        level = (body.get("params") or {}).get("level")
+        levels = {
+            "debug": logging.DEBUG,
+            "info": logging.INFO,
+            "notice": 25,
+            "warning": logging.WARNING,
+            "error": logging.ERROR,
+            "critical": logging.CRITICAL,
+            "alert": 40,
+            "emergency": logging.FATAL,
+        }
+        if level not in levels:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32602, "message": f"Invalid log level: {level!r}"},
+            }
+        logging.getLogger().setLevel(levels[level])  # function-process root logger
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if mcp_method == "tools/list":
         return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
