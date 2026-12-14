@@ -9,12 +9,12 @@ SAS-6 stdlib-only gate intact.
 
 | Module | Contents |
 | --- | --- |
-| `scw_mcp.gateway` | `mcp_handle` / `make_handle` — JSON-RPC over HTTP POST: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list|read|templates/list`, `notifications/*` → 202, JSON-RPC batch (capped at 100 items, no `initialize` in batch), base64 bodies, 413 payload limit, 503 + `Retry-After` via `unavailable_exceptions`, public `GET /health`, optional auth (`token=None` → public, `token=""` → fail-closed 401, token set → timing-safe Bearer + rate limit 429), pre-auth per-IP rate limit 429 before auth, undeclared exceptions → generic 500, `ValueError` only as `isError` result with `value_error_as_result=True`, `protocolVersion` echo (default `2025-06-18`), `tools/call` structured output (`call_tool` may return `{text, isError?, structuredContent?}`), deeply nested JSON → 400 |
+| `scw_mcp.gateway` | `mcp_handle` / `make_handle` — JSON-RPC over HTTP POST: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list|read|templates/list`, `notifications/*` → 202, JSON-RPC batch (capped at 100 items, no `initialize` in batch), base64 bodies, 413 payload limit, 503 + `Retry-After` via `unavailable_exceptions`, 405 + `Allow` for non GET/POST/OPTIONS, public `GET /health`, optional auth (`token=None` → public, `token=""` → fail-closed 401, token set → timing-safe Bearer + rate limit 429), pre-auth per-IP rate limit 429 before auth, 429 with `error.data.retry_after`, `X-Content-Type-Options: nosniff` on all JSON responses, undeclared exceptions → generic 500, `ValueError` only as `isError` result with `value_error_as_result=True`, `protocolVersion` echo (default `2025-06-18`), `tools/call` structured output (`call_tool` may return `{text, isError?, structuredContent?}`), deeply nested JSON → 400 |
 | `scw_mcp.auth` | `load_token` (warns on short / non-ASCII tokens), `check_auth` (`hmac.compare_digest`, timing-safe, scheme case-insensitive), `unauthorized` (401 + `WWW-Authenticate`), `MIN_TOKEN_LENGTH` |
 | `scw_mcp.ratelimit` | `rate_limit_hit` — in-memory sliding window per token, only after auth; `preauth_rate_limit_hit` — sliding window per client IP, before auth (401-flood protection); `RATE_LIMIT_PER_MINUTE=0` / `PREAUTH_RATE_LIMIT_PER_MINUTE=0` disable |
 | `scw_mcp.http` | hardened opener (TLS 1.2+, cert verification, `SameOriginRedirectHandler` against cross-origin redirect credential leaks), `http_open`, `fetch_urls` |
 | `scw_mcp.validate` | `env`, `env_int`, `parse_limit`, `validate_limit_offset`, `validate_cap`, `wrap_result`, `jsonrpc_error`, `cors_preflight`, `normalize_cve` |
-| `scw_mcp.audit` | `audit_log` — timestamp + tool + ok/error, never token or arguments |
+| `scw_mcp.audit` | `audit_log`, `hash_args` — timestamp + request id + tool + ok/error + duration_ms + args sha256 fingerprint; never token or plaintext arguments |
 | `scw_mcp.cache` | `TTLCache`, `LoadingGuard`, `BlobSource`, `SourceUnavailable` — lazy blob loading with stale fallback |
 
 ## Security & hardening highlights
@@ -29,17 +29,21 @@ lines of stdlib — it lands directly in the function zip:
 - **Rate limiting**: pre-auth per client IP (401-flood / brute-force protection,
   `PREAUTH_RATE_LIMIT_PER_MINUTE`, default 120/60s) *plus* per-token sliding
   window after auth (`RATE_LIMIT_PER_MINUTE`, default 60/60s); both keyed by
-  SHA-256 hash, never plaintext; 429 always with `Retry-After`; JSON-RPC batches
-  capped at 100 items with no `initialize` in a batch (CPU-DoS protection).
+  SHA-256 hash, never plaintext; 429 always with HTTP `Retry-After` **and**
+  machine-readable `error.data.retry_after`; JSON-RPC batches capped at 100
+  items with no `initialize` in a batch (CPU-DoS protection).
 - **Error hygiene**: undeclared exceptions → generic 500 (never internal
   details), backend error classes → readable `-32000` (RuntimeError passed
   through, others reduced to the class name), `ValueError` optionally as
   `isError` tool result, malformed/deeply-nested JSON → 400, oversized
   payloads → 413 aligned to Scaleway's 6 MiB function limit, unavailable
   backends → 503 + `Retry-After`.
-- **Audit & privacy**: audit log records timestamp + tool + ok/error — never
-  the token (not even a fingerprint) or arguments; CORS preflight never
-  sets `Access-Control-Allow-Origin`.
+- **Audit & privacy**: audit log records timestamp + request id + tool +
+  ok/error + duration + SHA-256 fingerprint of the arguments (forensics) —
+  never the token (not even a fingerprint) and never arguments in plaintext;
+  CORS preflight never sets `Access-Control-Allow-Origin`; every JSON response
+  carries `X-Content-Type-Options: nosniff`; non GET/POST/OPTIONS methods get
+  an explicit 405 + `Allow`.
 - **SSRF-hardened HTTP client**: TLS 1.2+ with certificate verification,
   redirects to foreign origins rejected (no credential leak via redirect).
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
