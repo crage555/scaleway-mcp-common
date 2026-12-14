@@ -15,6 +15,10 @@ Behavior:
   value_error_as_result=True as isError result, else generic 500.
 - undeclared exceptions -> generic HTTP 500 (never internal details).
 - initialize echoes the client protocolVersion, default 2025-06-18.
+- RFC 9728: GET /.well-known/oauth-protected-resource is public and serves the
+  resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
+  at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
+  MCP_AUTHORIZATION_SERVER optional in the metadata).
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ from .ratelimit import (
     preauth_rate_limit_hit,
     rate_limit_hit,
 )
-from .validate import cors_preflight, env_int, json_headers, jsonrpc_error
+from .validate import cors_preflight, env, env_int, json_headers, jsonrpc_error
 
 _log = logging.getLogger(__name__)
 
@@ -62,6 +66,16 @@ def _client_ip(event: dict) -> str:
     rc = event.get("requestContext") or {}
     source = (rc.get("http") or {}).get("sourceIp") or event.get("sourceIp")
     return source if isinstance(source, str) and source else "unknown"
+
+
+def _public_base_url(event: dict) -> str:
+    """Public base URL of this function: MCP_PUBLIC_BASE_URL env wins,
+    else https://<Host header>. Empty string if neither is available."""
+    base = env("MCP_PUBLIC_BASE_URL", "").rstrip("/")
+    if base:
+        return base
+    host = (event.get("headers") or {}).get("Host") or ""
+    return f"https://{host}" if host else ""
 
 
 def _decode_body(event: dict) -> str:
@@ -344,6 +358,29 @@ def mcp_handle(
             "body": json.dumps({"status": "healthy", "info": health_info}),
         }
 
+    # RFC 9728: protected resource metadata document, public like /health
+    # (discovery must work without a token)
+    if method == "GET" and path.rstrip("/").endswith(
+        "/.well-known/oauth-protected-resource"
+    ):
+        base = _public_base_url(event)
+        if not base:
+            return jsonrpc_error(
+                None, -32601, "protected resource metadata unavailable", status=404
+            )
+        metadata: dict = {
+            "resource": base,
+            "bearer_methods_supported": ["header"],
+        }
+        auth_server = env("MCP_AUTHORIZATION_SERVER", "")
+        if auth_server:
+            metadata["authorization_servers"] = [auth_server]
+        return {
+            "statusCode": 200,
+            "headers": json_headers(),
+            "body": json.dumps(metadata),
+        }
+
     # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
     # protects fail-closed/public mode from 401 floods. /health above stays
     # exempt (monitoring without token).
@@ -369,7 +406,12 @@ def mcp_handle(
         }
 
     if token is not None and not check_auth(event, token):
-        return unauthorized()
+        base = _public_base_url(event)
+        return unauthorized(
+            resource_metadata=(
+                f"{base}/.well-known/oauth-protected-resource" if base else None
+            )
+        )
 
     if token is not None and rate_limit_hit(token):
         limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
