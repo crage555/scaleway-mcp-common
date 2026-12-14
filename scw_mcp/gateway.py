@@ -19,6 +19,10 @@ Behavior:
   supported one (default 2025-06-18).
 - POST requests with an MCP-Protocol-Version header are checked: unsupported
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
+- RFC 9728: GET /.well-known/oauth-protected-resource is public and serves the
+  resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
+  at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
+  MCP_AUTHORIZATION_SERVER optional in the metadata).
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from .ratelimit import (
     preauth_rate_limit_hit,
     rate_limit_hit,
 )
-from .validate import cors_preflight, env_int, json_headers, jsonrpc_error
+from .validate import cors_preflight, env, env_int, json_headers, jsonrpc_error
 
 _log = logging.getLogger(__name__)
 
@@ -71,6 +75,16 @@ def _client_ip(event: dict) -> str:
     return source if isinstance(source, str) and source else "unknown"
 
 
+def _public_base_url(event: dict) -> str:
+    """Public base URL of this function: MCP_PUBLIC_BASE_URL env wins,
+    else https://<Host header>. Empty string if neither is available."""
+    base = env("MCP_PUBLIC_BASE_URL", "").rstrip("/")
+    if base:
+        return base
+    host = (event.get("headers") or {}).get("Host") or ""
+    return f"https://{host}" if host else ""
+
+
 def _decode_body(event: dict) -> str:
     raw = event.get("body") or ""
     if event.get("isBase64Encoded"):
@@ -95,6 +109,8 @@ def _dispatch(
     list_resources: Callable[[], list] | None,
     read_resource: Callable[[str], dict] | None,
     list_resource_templates: Callable[[], list] | None,
+    list_prompts: Callable[[], list] | None,
+    get_prompt: Callable[[str, dict], dict] | None,
 ) -> dict:
     """One JSON-RPC request -> JSON-RPC response object (not yet wrapped in
     an HTTP envelope)."""
@@ -129,6 +145,8 @@ def _dispatch(
             "resources/read",
             "resources/templates/list",
         ]
+    if list_prompts is not None or get_prompt is not None:
+        allowed += ["prompts/list", "prompts/get"]
     if mcp_method not in allowed:
         return {
             "jsonrpc": "2.0",
@@ -147,20 +165,21 @@ def _dispatch(
             if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS
             else DEFAULT_PROTOCOL_VERSION
         )
+        caps: dict = {"tools": {}}
+        if (
+            list_resources is not None
+            or read_resource is not None
+            or list_resource_templates is not None
+        ):
+            caps["resources"] = {}
+        if list_prompts is not None or get_prompt is not None:
+            caps["prompts"] = {}
         return {
             "jsonrpc": "2.0",
             "id": request_id,
             "result": {
                 "protocolVersion": negotiated,
-                "capabilities": (
-                    {"tools": {}, "resources": {}}
-                    if (
-                        list_resources is not None
-                        or read_resource is not None
-                        or list_resource_templates is not None
-                    )
-                    else {"tools": {}}
-                ),
+                "capabilities": caps,
                 "serverInfo": server_info,
             },
         }
@@ -168,6 +187,64 @@ def _dispatch(
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if mcp_method == "tools/list":
         return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
+    if mcp_method == "prompts/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {"prompts": list_prompts() if list_prompts else []},
+        }
+    if mcp_method == "prompts/get":
+        params = body.get("params") or {}
+        name = params.get("name")
+        if not isinstance(name, str) or not name:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32602, "message": "params.name is missing."},
+            }
+        args = params.get("arguments") or {}
+        args_hash = hash_args(args)
+        started = time.monotonic()
+        try:
+            res = get_prompt(name, args) if get_prompt else None
+        except unavailable_exceptions as e:
+            _audit(
+                f"prompts/get {name[:60]}",
+                ok=False,
+                error=str(e),
+                args_hash=args_hash,
+                started=started,
+            )
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32000, "message": str(e)},
+                "__unavailable__": retry_after_s,
+            }
+        except tool_error_classes as e:
+            _audit(
+                f"prompts/get {name[:60]}",
+                ok=False,
+                error=str(e),
+                args_hash=args_hash,
+                started=started,
+            )
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32000, "message": msg},
+            }
+        if res is None:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32601, "message": f"Prompt not found: {name[:120]}"},
+            }
+        _audit(
+            f"prompts/get {name[:60]}", ok=True, args_hash=args_hash, started=started
+        )
+        return {"jsonrpc": "2.0", "id": request_id, "result": res}
     if mcp_method == "resources/list":
         return {
             "jsonrpc": "2.0",
@@ -322,6 +399,8 @@ def mcp_handle(
     list_resources: Callable[[], list] | None = None,
     read_resource: Callable[[str], dict] | None = None,
     list_resource_templates: Callable[[], list] | None = None,
+    list_prompts: Callable[[], list] | None = None,
+    get_prompt: Callable[[str, dict], dict] | None = None,
     unavailable_exceptions: tuple = (),
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
@@ -354,6 +433,29 @@ def mcp_handle(
             "body": json.dumps({"status": "healthy", "info": health_info}),
         }
 
+    # RFC 9728: protected resource metadata document, public like /health
+    # (discovery must work without a token)
+    if method == "GET" and path.rstrip("/").endswith(
+        "/.well-known/oauth-protected-resource"
+    ):
+        base = _public_base_url(event)
+        if not base:
+            return jsonrpc_error(
+                None, -32601, "protected resource metadata unavailable", status=404
+            )
+        metadata: dict = {
+            "resource": base,
+            "bearer_methods_supported": ["header"],
+        }
+        auth_server = env("MCP_AUTHORIZATION_SERVER", "")
+        if auth_server:
+            metadata["authorization_servers"] = [auth_server]
+        return {
+            "statusCode": 200,
+            "headers": json_headers(),
+            "body": json.dumps(metadata),
+        }
+
     # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
     # protects fail-closed/public mode from 401 floods. /health above stays
     # exempt (monitoring without token).
@@ -379,7 +481,12 @@ def mcp_handle(
         }
 
     if token is not None and not check_auth(event, token):
-        return unauthorized()
+        base = _public_base_url(event)
+        return unauthorized(
+            resource_metadata=(
+                f"{base}/.well-known/oauth-protected-resource" if base else None
+            )
+        )
 
     if token is not None and rate_limit_hit(token):
         limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
@@ -475,6 +582,8 @@ def mcp_handle(
                         list_resources=list_resources,
                         read_resource=read_resource,
                         list_resource_templates=list_resource_templates,
+                        list_prompts=list_prompts,
+                        get_prompt=get_prompt,
                         unavailable_exceptions=unavailable_exceptions,
                         value_error_as_result=value_error_as_result,
                         retry_after_s=retry_after_s,
@@ -503,6 +612,8 @@ def mcp_handle(
                 list_resources=list_resources,
                 read_resource=read_resource,
                 list_resource_templates=list_resource_templates,
+                list_prompts=list_prompts,
+                get_prompt=get_prompt,
             )
             if result_data.pop("__notification__", False):
                 return {
@@ -564,6 +675,8 @@ def make_handle(
     list_resources: Callable[[], list] | None = None,
     read_resource: Callable[[str], dict] | None = None,
     list_resource_templates: Callable[[], list] | None = None,
+    list_prompts: Callable[[], list] | None = None,
+    get_prompt: Callable[[str, dict], dict] | None = None,
     unavailable_exceptions: tuple = (),
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
@@ -584,6 +697,8 @@ def make_handle(
             list_resources=list_resources,
             read_resource=read_resource,
             list_resource_templates=list_resource_templates,
+            list_prompts=list_prompts,
+            get_prompt=get_prompt,
             unavailable_exceptions=unavailable_exceptions,
             value_error_as_result=value_error_as_result,
             retry_after_s=retry_after_s,
