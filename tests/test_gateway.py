@@ -667,6 +667,25 @@ def test_initialize_negotiates_protocol_version(monkeypatch):
     assert init(None) == "2025-06-18"  # missing -> default
 
 
+def test_mcp_protocol_version_header_check(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    # supported version -> 200
+    r = _call(body, extra_headers={"MCP-Protocol-Version": "2025-06-18"})
+    assert r["statusCode"] == 200
+    # unsupported version -> 400 / -32020
+    r = _call(body, extra_headers={"MCP-Protocol-Version": "1999-01-01"})
+    assert r["statusCode"] == 400
+    assert json.loads(r["body"])["error"]["code"] == -32020
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    # header case-insensitive, absent header allowed (backwards compat)
+    r = _call(body, extra_headers={"mcp-protocol-version": "2025-06-18"})
+    assert r["statusCode"] == 200
+    r = _call(body)
+    assert r["statusCode"] == 200
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
