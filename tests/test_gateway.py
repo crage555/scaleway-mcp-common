@@ -719,6 +719,96 @@ def test_initialize_negotiates_protocol_version(monkeypatch):
     assert init(None) == "2025-06-18"  # missing -> default
 
 
+def _call_with_prompts(body, **kw):
+    monkeypatch = kw.pop("monkeypatch")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    return mcp_handle(
+        _event(body=body, **kw),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+        list_prompts=lambda: [{"name": "greet", "description": "Greeting"}],
+        get_prompt=lambda name, args: (
+            {
+                "description": "Greeting",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"hi {args.get('who', '?')}",
+                        },
+                    }
+                ],
+            }
+            if name == "greet"
+            else None
+        ),
+    )
+
+
+def test_prompts_list_and_get(monkeypatch):
+    r = _call_with_prompts(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "prompts/list"}),
+        monkeypatch=monkeypatch,
+    )
+    assert json.loads(r["body"])["result"]["prompts"][0]["name"] == "greet"
+    # initialize advertises the prompts capability
+    r = _call_with_prompts(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        monkeypatch=monkeypatch,
+    )
+    assert "prompts" in json.loads(r["body"])["result"]["capabilities"]
+    # prompts/get ok
+    r = _call_with_prompts(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "prompts/get",
+                "params": {"name": "greet", "arguments": {"who": "ada"}},
+            }
+        ),
+        monkeypatch=monkeypatch,
+    )
+    res = json.loads(r["body"])["result"]
+    assert res["messages"][0]["content"]["text"] == "hi ada"
+    # unknown prompt -> -32601
+    r = _call_with_prompts(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "prompts/get",
+                "params": {"name": "nope"},
+            }
+        ),
+        monkeypatch=monkeypatch,
+    )
+    assert json.loads(r["body"])["error"]["code"] == -32601
+    # missing name -> -32602
+    r = _call_with_prompts(
+        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "prompts/get", "params": {}}),
+        monkeypatch=monkeypatch,
+    )
+    assert json.loads(r["body"])["error"]["code"] == -32602
+
+
+def test_prompts_not_advertised_without_callbacks(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    r = _call(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    )
+    assert "prompts" not in json.loads(r["body"])["result"]["capabilities"]
+    r = _call(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"}))
+    assert json.loads(r["body"])["error"]["code"] == -32601  # method not found
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
