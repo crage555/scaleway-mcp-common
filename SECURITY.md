@@ -38,6 +38,13 @@ caching. Security-relevant properties:
   duration and a truncated SHA-256 fingerprint of the arguments — never
   tokens and never arguments in plaintext.
 - **CORS**: `Access-Control-Allow-Origin` is never set (not even `*`).
+- **RFC 9728 discovery**: `GET /.well-known/oauth-protected-resource` is
+  public (like `/health`) and serves only static metadata (resource URL,
+  bearer methods, optional authorization server) — no secrets. The 401
+  `WWW-Authenticate` challenge carries `resource_metadata` pointing at it.
+- **Protocol version enforcement**: `initialize` negotiates `protocolVersion`
+  against `SUPPORTED_PROTOCOL_VERSIONS` (no blind echo), and POST requests
+  with an unsupported `MCP-Protocol-Version` header get 400 / -32020.
 - **Dependencies**: none at runtime (stdlib only); test tooling is
   hash-pinned in `requirements-test.txt`.
 

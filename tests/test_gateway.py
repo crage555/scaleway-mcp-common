@@ -876,6 +876,40 @@ def test_logging_setlevel_and_notifications_initialized(monkeypatch):
     assert r["body"] == ""
 
 
+def test_health_readiness(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def call(readiness=None):
+        return mcp_handle(
+            _event(method="GET", path="/health", auth=False),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={"fn": "test"},
+            readiness=readiness,
+        )
+
+    # default: backwards compatible, ready
+    r = call()
+    assert r["statusCode"] == 200
+    body = json.loads(r["body"])
+    assert body["status"] == "healthy" and body["ready"] is True
+    # readiness callback with extra fields (e.g. blob_loaded)
+    r = call(readiness=lambda: {"ready": True, "blob_loaded": True})
+    body = json.loads(r["body"])
+    assert r["statusCode"] == 200
+    assert body["status"] == "healthy" and body["blob_loaded"] is True
+    # not ready -> 503 degraded
+    r = call(readiness=lambda: {"ready": False, "blob_loaded": False})
+    assert r["statusCode"] == 503
+    body = json.loads(r["body"])
+    assert body["status"] == "degraded" and body["ready"] is False
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
