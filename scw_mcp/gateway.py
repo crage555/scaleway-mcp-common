@@ -79,6 +79,47 @@ def _client_ip(event: dict) -> str:
     return source if isinstance(source, str) and source else "unknown"
 
 
+def _paginate(items: list, params: dict, request_id, key: str):
+    """MCP pagination (opt-in, non-breaking): params.cursor is an opaque
+    offset string, params.limit an optional page size. Without params the full
+    list is returned and no nextCursor is present (backwards compatible).
+    Returns (result_fragment, error_response_or_None)."""
+    cursor = params.get("cursor")
+    offset = 0
+    if cursor is not None:
+        try:
+            offset = int(cursor)
+        except (TypeError, ValueError):
+            offset = -1
+        if offset < 0:
+            return None, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32602, "message": "invalid cursor"},
+            }
+    limit = params.get("limit")
+    if limit is not None:
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 0
+        if limit < 1:
+            return None, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {
+                    "code": -32602,
+                    "message": "limit must be a positive integer",
+                },
+            }
+    page = items[offset:] if limit is None else items[offset : offset + limit]
+    result = {key: page}
+    nxt = offset + len(page)
+    if nxt < len(items):
+        result["nextCursor"] = str(nxt)
+    return result, None
+
+
 def _health_response(health_info: dict, readiness: Callable[[], dict] | None) -> dict:
     """GET /health: status stays "healthy"/"degraded" (backwards compatible),
     plus a "ready" flag and any extra fields from the optional readiness
@@ -230,7 +271,10 @@ def _dispatch(
         logging.getLogger().setLevel(levels[level])  # function-process root logger
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if mcp_method == "tools/list":
-        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
+        page, err = _paginate(tools, body.get("params") or {}, request_id, "tools")
+        if err:
+            return err
+        return {"jsonrpc": "2.0", "id": request_id, "result": page}
     if mcp_method == "prompts/list":
         return {
             "jsonrpc": "2.0",
@@ -290,11 +334,11 @@ def _dispatch(
         )
         return {"jsonrpc": "2.0", "id": request_id, "result": res}
     if mcp_method == "resources/list":
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": {"resources": list_resources() if list_resources else []},
-        }
+        items = list_resources() if list_resources else []
+        page, err = _paginate(items, body.get("params") or {}, request_id, "resources")
+        if err:
+            return err
+        return {"jsonrpc": "2.0", "id": request_id, "result": page}
     if mcp_method == "resources/templates/list":
         return {
             "jsonrpc": "2.0",
