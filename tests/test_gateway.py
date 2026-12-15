@@ -910,6 +910,54 @@ def test_health_readiness(monkeypatch):
     assert r["headers"]["X-Content-Type-Options"] == "nosniff"
 
 
+def test_pagination_tools_list(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    many = [{"name": f"t{i}"} for i in range(5)]
+
+    def call(params):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params}
+        return json.loads(
+            mcp_handle(
+                _event(body=json.dumps(body)),
+                None,
+                token=TOKEN,
+                tools=many,
+                server_info=SERVER_INFO,
+                call_tool=lambda *a: None,
+                health_info={},
+            )["body"]
+        )["result"]
+
+    # no params -> full list, no nextCursor (backwards compatible)
+    res = call({})
+    assert len(res["tools"]) == 5 and "nextCursor" not in res
+    # page 1: limit 2 -> 2 items + nextCursor "2"
+    res = call({"limit": 2})
+    assert len(res["tools"]) == 2 and res["nextCursor"] == "2"
+    # page 2 via cursor
+    res = call({"cursor": "2", "limit": 2})
+    assert [t["name"] for t in res["tools"]] == ["t2", "t3"] and res[
+        "nextCursor"
+    ] == "4"
+    # last page: no nextCursor
+    res = call({"cursor": "4"})
+    assert len(res["tools"]) == 1 and "nextCursor" not in res
+    # invalid cursor / limit -> -32602
+    for p in ({"cursor": "abc"}, {"limit": 0}, {"limit": "x"}):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": p}
+        r = mcp_handle(
+            _event(body=json.dumps(body)),
+            None,
+            token=TOKEN,
+            tools=many,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+        assert json.loads(r["body"])["error"]["code"] == -32602
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
