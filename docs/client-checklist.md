@@ -27,9 +27,26 @@ and active with the v1.4 defaults once the function bundles
 - [ ] >60 requests within 60s with a valid token → **429** (same fields)
 - [ ] JSON-RPC batch with >100 items → **400** `-32600`; `initialize` inside a
   batch → per-item `-32600`
-- [ ] Body > 5.5 MiB → **413**; malformed JSON → **400**; `PUT`/`DELETE` →
-  **405** with `Allow: GET, POST, OPTIONS`
+- [ ] Body > 5.5 MiB → **413**; malformed JSON → **400**; deeply nested JSON
+  (recursion bomb) → **400**, not 500; `PUT`/`DELETE` → **405** with
+  `Allow: GET, POST, OPTIONS`
+- [ ] base64 body (`isBase64Encoded: true`) → processed like a plain body;
+  invalid base64 → **400**
+- [ ] Backend unavailable (`unavailable_exceptions`) → **503** with
+  `Retry-After` header
 - [ ] Every JSON response carries `X-Content-Type-Options: nosniff`
+
+## Tools, resources, structured output
+- [ ] `tools/list` → 200 with the `tools` array
+- [ ] `tools/call` happy path → 200; tool returning a dict
+  (`{text, isError?, structuredContent?}`) → `structuredContent` in the result
+- [ ] `resources/list` / `resources/read` → 200 when the consumer wired the
+  resource callbacks (otherwise -32601); unknown uri → -32601
+- [ ] Backend raising a declared `tool_error_classes` error → readable -32000
+  (RuntimeError message passed through); undeclared exception → **generic 500**
+  with no internal details (hosts/paths/banners)
+- [ ] `ValueError` from a tool with `value_error_as_result=True` → `isError: true`
+  result; without the flag → generic 500
 
 ## Capabilities
 - [ ] `initialize` result advertises `capabilities.prompts` / `capabilities.logging`
