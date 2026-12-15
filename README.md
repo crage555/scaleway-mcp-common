@@ -75,6 +75,13 @@ Deploy it into a function zip either by vendoring the package or via the
 [crage555/scaleway-functions-deploy](https://github.com/crage555/scaleway-functions-deploy)
 (SHA-pinned `owner/repo@<sha>`).
 
+## Verifying a consumer
+
+[docs/client-checklist.md](docs/client-checklist.md) — probe checklist to verify
+that a deployed function using `scw_mcp` actually exercises all features
+(auth challenge + RFC 9728, health/readiness, rate limits, batch cap, 405/413/400,
+nosniff, prompts, logging/setLevel, audit).
+
 ## Development
 
 ```
