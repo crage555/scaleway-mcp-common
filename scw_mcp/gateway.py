@@ -8,7 +8,10 @@ Behavior:
   resources/*, prompts/*, logging/setLevel, notifications/* (incl. initialized)
   -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
   no initialize in batch), base64 bodies.
-- GET /health is public (no token); other GET traffic returns the health status.
+- GET /health is public (no token) and reports readiness: status "healthy"/
+  "degraded" + "ready" flag + extra fields from the optional `readiness`
+  callback (e.g. {"blob_loaded": true}); not ready -> 503. Other GET traffic
+  returns the same health status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
   token set -> timing-safe Bearer + rate limit.
 - unavailable_exceptions (e.g. SourceUnavailable) -> 503 + Retry-After.
@@ -74,6 +77,25 @@ def _client_ip(event: dict) -> str:
     rc = event.get("requestContext") or {}
     source = (rc.get("http") or {}).get("sourceIp") or event.get("sourceIp")
     return source if isinstance(source, str) and source else "unknown"
+
+
+def _health_response(health_info: dict, readiness: Callable[[], dict] | None) -> dict:
+    """GET /health: status stays "healthy"/"degraded" (backwards compatible),
+    plus a "ready" flag and any extra fields from the optional readiness
+    callback (e.g. {"blob_loaded": True}). Not ready -> HTTP 503."""
+    extra = dict(readiness()) if readiness else {}
+    ready = bool(extra.pop("ready", True))
+    body = {
+        "status": "healthy" if ready else "degraded",
+        "ready": ready,
+        "info": health_info,
+        **extra,
+    }
+    return {
+        "statusCode": 200 if ready else 503,
+        "headers": json_headers(),
+        "body": json.dumps(body),
+    }
 
 
 def _public_base_url(event: dict) -> str:
@@ -423,6 +445,7 @@ def mcp_handle(
     list_resource_templates: Callable[[], list] | None = None,
     list_prompts: Callable[[], list] | None = None,
     get_prompt: Callable[[str, dict], dict] | None = None,
+    readiness: Callable[[], dict] | None = None,
     unavailable_exceptions: tuple = (),
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
@@ -449,11 +472,7 @@ def mcp_handle(
     # needs a valid Bearer like POST.
     path = event.get("path") or ""
     if method == "GET" and path.rstrip("/").endswith("/health"):
-        return {
-            "statusCode": 200,
-            "headers": json_headers(),
-            "body": json.dumps({"status": "healthy", "info": health_info}),
-        }
+        return _health_response(health_info, readiness)
 
     # RFC 9728: protected resource metadata document, public like /health
     # (discovery must work without a token)
@@ -606,6 +625,7 @@ def mcp_handle(
                         list_resource_templates=list_resource_templates,
                         list_prompts=list_prompts,
                         get_prompt=get_prompt,
+                        readiness=readiness,
                         unavailable_exceptions=unavailable_exceptions,
                         value_error_as_result=value_error_as_result,
                         retry_after_s=retry_after_s,
@@ -679,11 +699,7 @@ def mcp_handle(
         }
 
     # Standard GET fallback (with a token the health status is returned)
-    return {
-        "statusCode": 200,
-        "headers": json_headers(),
-        "body": json.dumps({"status": "healthy", "info": health_info}),
-    }
+    return _health_response(health_info, readiness)
 
 
 def make_handle(
@@ -699,6 +715,7 @@ def make_handle(
     list_resource_templates: Callable[[], list] | None = None,
     list_prompts: Callable[[], list] | None = None,
     get_prompt: Callable[[str, dict], dict] | None = None,
+    readiness: Callable[[], dict] | None = None,
     unavailable_exceptions: tuple = (),
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
@@ -721,6 +738,7 @@ def make_handle(
             list_resource_templates=list_resource_templates,
             list_prompts=list_prompts,
             get_prompt=get_prompt,
+            readiness=readiness,
             unavailable_exceptions=unavailable_exceptions,
             value_error_as_result=value_error_as_result,
             retry_after_s=retry_after_s,
