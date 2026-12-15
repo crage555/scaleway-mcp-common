@@ -49,6 +49,9 @@ and active with the v1.4 defaults once the function bundles
   result; without the flag → generic 500
 
 ## Capabilities
+- [ ] `tools/list` without params → full list, no `nextCursor`; with
+  `params.limit`/`params.cursor` → paged result, `nextCursor` only when more
+  items remain; invalid cursor/limit → -32602. Same for `resources/list`
 - [ ] `initialize` result advertises `capabilities.prompts` / `capabilities.logging`
   (prompts only if the consumer passed `list_prompts`/`get_prompt`)
 - [ ] `prompts/list` → 200 with `prompts` array; `prompts/get` with a listed
