@@ -1,5 +1,10 @@
 """HTTP helpers: hardened opener (TLS 1.2+, same-origin redirect protection)
-and simple URL fetch with retry. stdlib only."""
+and simple URL fetch with retry. stdlib only.
+
+Scaleway API auth note (api.scaleway.com): send the IAM application secret
+key as `X-Auth-Token: <secret-key>`, NOT as `Authorization: Bearer` — with an
+application key the Bearer form is rejected (401 denied_authentication) while
+X-Auth-Token works (observed 2026-12-17; SDK/preflight use X-Auth-Token)."""
 
 from __future__ import annotations
 
