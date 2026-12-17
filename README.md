@@ -100,3 +100,10 @@ python3 -m pytest tests/ -q
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE). Security policy: [SECURITY.md](SECURITY.md).
+
+
+## Trademarks
+
+Scaleway is a trademark of Scaleway SAS. This project is not affiliated with,
+endorsed, or sponsored by Scaleway. "Scaleway" is used descriptively to indicate
+that this project targets the Scaleway API and Scaleway Serverless Functions.
