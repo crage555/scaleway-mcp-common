@@ -74,7 +74,13 @@ handle = make_handle(
 Deploy it into a function zip either by vendoring the package or via the
 `bundle:` input of
 [crage555/scaleway-functions-deploy](https://github.com/crage555/scaleway-functions-deploy)
-(SHA-pinned `owner/repo@<sha>`).
+(SHA-pinned `owner/repo@<sha>`). If the consumer repo ships its own LICENSE
+(or any other file also present here), scope the bundle to the package subdir —
+the deploy merges bundles into the zip root and fails fast on collisions:
+
+```
+bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>:scw_mcp"
+```
 
 ## Verifying a consumer
 
@@ -94,3 +100,10 @@ python3 -m pytest tests/ -q
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE). Security policy: [SECURITY.md](SECURITY.md).
+
+
+## Trademarks
+
+Scaleway is a trademark of Scaleway SAS. This project is not affiliated with,
+endorsed, or sponsored by Scaleway. "Scaleway" is used descriptively to indicate
+that this project targets the Scaleway API and Scaleway Serverless Functions.
