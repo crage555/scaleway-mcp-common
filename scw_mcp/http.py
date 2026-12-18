@@ -1,5 +1,6 @@
-"""HTTP helpers: hardened opener (TLS 1.2+, same-origin redirect protection)
-and simple URL fetch with retry. stdlib only.
+"""HTTP helpers: hardened opener (TLS 1.2+, same-origin redirect protection),
+simple URL fetch with retry, and a keep-alive session for multi-request
+flows (issue #35). stdlib only.
 
 Scaleway API auth note (api.scaleway.com): send the IAM application secret
 key as `X-Auth-Token: <secret-key>`, NOT as `Authorization: Bearer` — with an
@@ -8,8 +9,11 @@ X-Auth-Token works (observed 2026-12-17; SDK/preflight use X-Auth-Token)."""
 
 from __future__ import annotations
 
+import http.client
+import io
 import ssl
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -76,3 +80,75 @@ def fetch_urls(urls, timeout_s, attempts=1, backoff_s=0.0, decode=False):
         if attempt + 1 < attempts:
             time.sleep(backoff_s)
     raise last_err
+
+
+# Connection-reuse: errors that mean the server closed an idle keep-alive
+# connection between requests (idle timeout, serverless freeze). A stale
+# connection is transparently retried once on a fresh connection.
+_STALE_CONN_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    ConnectionResetError,
+    BrokenPipeError,
+)
+
+
+def _session_request(conn, target, req_headers):
+    """One GET on a keep-alive connection, retrying once on a stale
+    connection. Same error semantics as http_open: non-2xx raises
+    urllib.error.HTTPError."""
+    for attempt in (0, 1):
+        try:
+            conn.request("GET", target, headers=req_headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            if not 200 <= resp.status < 300:
+                raise urllib.error.HTTPError(
+                    target, resp.status, resp.reason, resp.headers, io.BytesIO(data)
+                )
+            return data
+        except _STALE_CONN_ERRORS:
+            # Drop the dead socket; the next request() reconnects.
+            conn.close()
+            if attempt:
+                raise
+    raise AssertionError("unreachable")
+
+
+def fetch_many(base_url, params_list, timeout_s, headers=None):
+    """Sequential GETs over ONE keep-alive connection (issue #35): N requests
+    pay a single TCP+TLS handshake instead of N. http.client never follows
+    redirects, so the same-origin guarantee holds by construction.
+
+    base_url: single http(s) origin (scheme://host[/path][?query]) — all
+    requests go to this one host. params_list: one dict of query parameters
+    per request ({} for none). Returns the response bodies as a list of bytes.
+    Non-2xx raises urllib.error.HTTPError like http_open; a stale idle
+    connection is retried once transparently.
+    """
+    split = urllib.parse.urlsplit(base_url)
+    if split.scheme not in ("http", "https") or not split.netloc:
+        raise ValueError(f"base_url must be an absolute http(s) URL: {base_url!r}")
+    req_headers = {"User-Agent": USER_AGENT}
+    if headers:
+        req_headers.update(headers)
+
+    if split.scheme == "https":
+        conn = http.client.HTTPSConnection(
+            split.netloc, timeout=timeout_s, context=TLS_CONTEXT
+        )
+    else:
+        conn = http.client.HTTPConnection(split.netloc, timeout=timeout_s)
+
+    bodies = []
+    try:
+        for params in params_list:
+            query = split.query
+            if params:
+                extra = urllib.parse.urlencode(params)
+                query = f"{query}&{extra}" if query else extra
+            target = (split.path or "/") + (f"?{query}" if query else "")
+            bodies.append(_session_request(conn, target, req_headers))
+    finally:
+        conn.close()
+    return bodies
