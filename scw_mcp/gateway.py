@@ -23,13 +23,16 @@ Behavior:
   supported one (default 2025-06-18).
 - POST requests with an MCP-Protocol-Version header are checked: unsupported
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
-- RFC 9728: GET /.well-known/oauth-protected-resource is public and serves the
+- RFC 9728: GET /.well-known/oauth-protected-resource is public (no token,
+  behind the pre-auth per-IP rate limit) and serves the
   resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
   at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
   MCP_AUTHORIZATION_SERVER optional in the metadata).
 - RFC 8414: GET /.well-known/oauth-authorization-server serves a minimal
   "static Bearer only" AS document for static-token deployments (404 when an
-  external MCP_AUTHORIZATION_SERVER is configured).
+  external MCP_AUTHORIZATION_SERVER is configured); public, behind the
+  pre-auth rate limit.
+- Only /health is deliberately exempt from the pre-auth rate limit (issue #33).
 """
 
 from __future__ import annotations
@@ -500,7 +503,8 @@ def mcp_handle(
     """Shared MCP gateway (JSON-RPC over HTTP POST).
 
     Flow: OPTIONS preflight -> payload limit (413) -> GET /health public ->
-    pre-auth rate limit (429 per IP) -> Bearer auth (401; token=None -> public,
+    pre-auth rate limit (429 per IP) -> .well-known metadata (public) ->
+    Bearer auth (401; token=None -> public,
     token="" -> fail-closed) -> rate limit (429, only after auth) -> POST (single
     or batch).
     """
@@ -521,8 +525,33 @@ def mcp_handle(
     if method == "GET" and path.rstrip("/").endswith("/health"):
         return _health_response(health_info, readiness)
 
-    # RFC 9728: protected resource metadata document, public like /health
-    # (discovery must work without a token)
+    # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
+    # protects fail-closed/public mode from 401 floods. /health above stays
+    # exempt (monitoring without token).
+    if preauth_rate_limit_hit(_client_ip(event)):
+        limit = env_int(
+            "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
+        )
+        return {
+            "statusCode": 429,
+            "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
+            "body": json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32000,
+                        "message": f"Rate limit reached (max {limit} requests/"
+                        f"{RATE_WINDOW_SECONDS}s per IP, pre-auth) - please retry later.",
+                        "data": {"retry_after": RATE_WINDOW_SECONDS},
+                    },
+                }
+            ),
+        }
+
+    # RFC 9728: protected resource metadata document, public (no token), but
+    # served AFTER the pre-auth rate limit (deliberate policy: only /health
+    # is exempt; see issue #33).
     if method == "GET" and path.rstrip("/").endswith(
         "/.well-known/oauth-protected-resource"
     ):
@@ -544,7 +573,8 @@ def mcp_handle(
             "body": json.dumps(metadata),
         }
 
-    # RFC 8414: minimal authorization-server metadata, public like /health.
+    # RFC 8414: minimal authorization-server metadata, public (no token),
+    # served after the pre-auth rate limit (issue #33).
     # Only served for static-token deployments (no MCP_AUTHORIZATION_SERVER):
     # RFC 9728 fallback clients may treat the resource server as its own AS and
     # fetch this document — an empty grant/response list signals "static Bearer
@@ -575,30 +605,6 @@ def mcp_handle(
                     "grant_types_supported": [],
                     "response_types_supported": [],
                     "token_endpoint_auth_methods_supported": ["none"],
-                }
-            ),
-        }
-
-    # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
-    # protects fail-closed/public mode from 401 floods. /health above stays
-    # exempt (monitoring without token).
-    if preauth_rate_limit_hit(_client_ip(event)):
-        limit = env_int(
-            "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
-        )
-        return {
-            "statusCode": 429,
-            "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
-            "body": json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {
-                        "code": -32000,
-                        "message": f"Rate limit reached (max {limit} requests/"
-                        f"{RATE_WINDOW_SECONDS}s per IP, pre-auth) - please retry later.",
-                        "data": {"retry_after": RATE_WINDOW_SECONDS},
-                    },
                 }
             ),
         }

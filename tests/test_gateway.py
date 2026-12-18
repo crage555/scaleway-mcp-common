@@ -496,6 +496,11 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
     assert json.loads(resp["body"])["error"]["code"] == -32000
     # /health stays reachable despite a full pre-auth bucket (public monitoring)
     assert call(method="GET", path="/health", auth=False)["statusCode"] == 200
+    # .well-known metadata is public but NOT exempt from the pre-auth limit
+    r = call(method="GET", path="/.well-known/oauth-protected-resource", auth=False)
+    assert r["statusCode"] == 429
+    r = call(method="GET", path="/.well-known/oauth-authorization-server", auth=False)
+    assert r["statusCode"] == 429
     # A different IP (first X-Forwarded-For entry) gets its own bucket
     assert (
         call(
