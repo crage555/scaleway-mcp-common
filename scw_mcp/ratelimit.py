@@ -15,20 +15,48 @@ from .validate import env_int
 # - per token ONLY after successful auth: RATE_LIMIT_PER_MINUTE (default 60)
 # - pre-auth per client IP BEFORE auth: PREAUTH_RATE_LIMIT_PER_MINUTE (default 120)
 # - 0 disables the respective limit.
+# - RATE_LIMIT_MAX_BUCKETS caps the bucket tables (issue #39): an attacker
+#   cycling keys (e.g. fake X-Forwarded-For values) cannot grow the tables
+#   unboundedly; inactive buckets are swept and the oldest entries evicted.
 RATE_WINDOW_SECONDS = 60
 DEFAULT_RATE_LIMIT_PER_MINUTE = 60
 DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE = 120
+DEFAULT_MAX_BUCKETS = 10_000
 
 _RATE_BUCKETS: dict[str, deque] = {}
 _PREAUTH_BUCKETS: dict[str, deque] = {}
 _RATE_LOCK = threading.Lock()
 
 
+def _sweep(buckets: dict[str, deque], now: float, max_buckets: int) -> None:
+    """Make room for a new key (issue #39): first drop inactive buckets (all
+    entries outside the window), then evict the oldest-inserted ones until
+    the table is below the cap. dict keeps insertion order, so next(iter())
+    is the oldest key; periodically touched keys keep their original slot,
+    making this an approximation of oldest-active eviction."""
+    if len(buckets) < max_buckets:
+        return
+    for key in [
+        k for k, b in buckets.items() if b and now - b[-1] >= RATE_WINDOW_SECONDS
+    ]:
+        del buckets[key]
+        if len(buckets) < max_buckets:
+            return
+    while len(buckets) >= max_buckets:
+        del buckets[next(iter(buckets))]
+
+
 def _window_hit(buckets: dict[str, deque], key: str, limit: int) -> bool:
     """True if the limit is reached (reject the request with 429)."""
     now = time.time()
+    max_buckets = env_int("RATE_LIMIT_MAX_BUCKETS", DEFAULT_MAX_BUCKETS)
+    if max_buckets < 1:
+        max_buckets = 1
     with _RATE_LOCK:
-        bucket = buckets.setdefault(key, deque())
+        bucket = buckets.get(key)
+        if bucket is None:
+            _sweep(buckets, now, max_buckets)
+            bucket = buckets[key] = deque()
         while bucket and now - bucket[0] >= RATE_WINDOW_SECONDS:
             bucket.popleft()
         if len(bucket) >= limit:

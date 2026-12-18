@@ -76,3 +76,64 @@ def test_preauth_rate_limit_hit_window_and_disable(monkeypatch):
     assert preauth_rate_limit_hit("5.6.7.8") is False  # eigene IP = eigener Bucket
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     assert preauth_rate_limit_hit("1.2.3.4") is False  # disabled
+
+
+def test_bucket_table_capped_inactive_swept_and_oldest_evicted(monkeypatch):
+    """Issue #39: the bucket tables cannot grow unboundedly with unique keys
+    (e.g. fake X-Forwarded-For). Inactive buckets are swept first, then the
+    oldest-inserted ones are evicted down to RATE_LIMIT_MAX_BUCKETS."""
+    import scw_mcp.ratelimit as rl
+
+    monkeypatch.setenv("RATE_LIMIT_MAX_BUCKETS", "3")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "10")
+    monkeypatch.setattr(rl, "_PREAUTH_BUCKETS", {})
+
+    # fill the table to the cap (3) with distinct IPs
+    for i in range(3):
+        assert preauth_rate_limit_hit(f"198.51.100.{i}") is False
+    assert len(rl._PREAUTH_BUCKETS) == 3
+
+    # a 4th key sweeps nothing (all active) -> evicts the oldest-inserted
+    assert preauth_rate_limit_hit("198.51.100.3") is False
+    assert len(rl._PREAUTH_BUCKETS) == 3
+    assert rl._hashed_key("198.51.100.0") not in rl._PREAUTH_BUCKETS
+
+
+def test_bucket_table_sweeps_inactive_buckets_first(monkeypatch):
+    """Issue #39: when the cap is reached, inactive buckets (all entries
+    outside the window) are reclaimed before active ones are evicted."""
+    import time
+
+    import scw_mcp.ratelimit as rl
+
+    monkeypatch.setenv("RATE_LIMIT_MAX_BUCKETS", "2")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "10")
+    monkeypatch.setattr(rl, "_PREAUTH_BUCKETS", {})
+
+    assert preauth_rate_limit_hit("198.51.100.1") is False
+    assert preauth_rate_limit_hit("198.51.100.2") is False
+    assert len(rl._PREAUTH_BUCKETS) == 2
+
+    # both buckets go inactive; a new key reclaims one inactive slot ...
+    old = time.time()
+    monkeypatch.setattr(rl.time, "time", lambda: old + 120)  # window expired
+    assert preauth_rate_limit_hit("203.0.113.7") is False
+    assert len(rl._PREAUTH_BUCKETS) == 2
+    # ... the next new key reclaims the other, both old keys are gone
+    assert preauth_rate_limit_hit("203.0.113.8") is False
+    assert len(rl._PREAUTH_BUCKETS) == 2
+    for old_ip in ("198.51.100.1", "198.51.100.2"):
+        assert rl._hashed_key(old_ip) not in rl._PREAUTH_BUCKETS
+    for new_ip in ("203.0.113.7", "203.0.113.8"):
+        assert rl._hashed_key(new_ip) in rl._PREAUTH_BUCKETS
+
+
+def test_window_hit_caps_table_at_one_bucket_min(monkeypatch):
+    import scw_mcp.ratelimit as rl
+
+    monkeypatch.setenv("RATE_LIMIT_MAX_BUCKETS", "0")  # broken value -> >= 1
+    monkeypatch.setattr(rl, "_PREAUTH_BUCKETS", {})
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "5")
+    for i in range(5):
+        assert preauth_rate_limit_hit(f"192.0.2.{i}") is False
+    assert len(rl._PREAUTH_BUCKETS) == 1
