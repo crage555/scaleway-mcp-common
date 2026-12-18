@@ -65,6 +65,11 @@ and active with the v1.4 defaults once the function bundles
   `tools/call` / `resources/read` / `prompts/get` — and never the token or
   arguments in plaintext
 
+## Bundle / deploy packaging
+- [ ] Consumer bundles this repo at the **repo root** (`bundle: "crage555/scaleway-mcp-common@<sha>"`) — the zip then contains `scw_mcp/` as a package
+- [ ] Never use the `:subdir` form (e.g. `:scw_mcp`): the deploy flattens bundle contents into the zip root, `http.py` would shadow the stdlib `http` module and the runtime dies at boot (issue #29)
+- [ ] Consumer's own metadata (`LICENSE`, `README.md`, …) excluded via `package.patterns` (`!LICENSE`, …) — patterns also apply to bundle files, so no zip-root collision (issue #26)
+
 ## Wiring reference (consumer side)
 
 ```python
