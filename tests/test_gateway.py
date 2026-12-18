@@ -958,6 +958,38 @@ def test_pagination_tools_list(monkeypatch):
         assert json.loads(r["body"])["error"]["code"] == -32602
 
 
+def test_oauth_authorization_server_metadata_static_token(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("MCP_PUBLIC_BASE_URL", "https://mcp.example.com")
+    monkeypatch.delenv("MCP_AUTHORIZATION_SERVER", raising=False)
+
+    def call(path):
+        return mcp_handle(
+            _event(method="GET", path=path, auth=False),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    # static-token deployment: minimal RFC 8414 document, public
+    r = call("/.well-known/oauth-authorization-server")
+    assert r["statusCode"] == 200
+    meta = json.loads(r["body"])
+    assert meta["issuer"] == "https://mcp.example.com"
+    assert meta["resource"] == "https://mcp.example.com"
+    assert meta["grant_types_supported"] == []
+    assert meta["token_endpoint_auth_methods_supported"] == ["none"]
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    # external AS configured -> 404 (clients use the referenced AS)
+    monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
+    r = call("/.well-known/oauth-authorization-server")
+    assert r["statusCode"] == 404
+
+
 def test_make_handle_factory_wires_everything():
     handle = make_handle(
         token=TOKEN,
