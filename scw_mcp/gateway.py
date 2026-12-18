@@ -27,6 +27,9 @@ Behavior:
   resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
   at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
   MCP_AUTHORIZATION_SERVER optional in the metadata).
+- RFC 8414: GET /.well-known/oauth-authorization-server serves a minimal
+  "static Bearer only" AS document for static-token deployments (404 when an
+  external MCP_AUTHORIZATION_SERVER is configured).
 """
 
 from __future__ import annotations
@@ -539,6 +542,41 @@ def mcp_handle(
             "statusCode": 200,
             "headers": json_headers(),
             "body": json.dumps(metadata),
+        }
+
+    # RFC 8414: minimal authorization-server metadata, public like /health.
+    # Only served for static-token deployments (no MCP_AUTHORIZATION_SERVER):
+    # RFC 9728 fallback clients may treat the resource server as its own AS and
+    # fetch this document — an empty grant/response list signals "static Bearer
+    # only" instead of a transport error (issue #30). With an external AS
+    # configured, 404 so clients use the referenced AS instead.
+    if method == "GET" and path.rstrip("/").endswith(
+        "/.well-known/oauth-authorization-server"
+    ):
+        if env("MCP_AUTHORIZATION_SERVER", ""):
+            return jsonrpc_error(
+                None,
+                -32601,
+                "authorization server metadata not served here",
+                status=404,
+            )
+        base = _public_base_url(event)
+        if not base:
+            return jsonrpc_error(
+                None, -32601, "authorization server metadata unavailable", status=404
+            )
+        return {
+            "statusCode": 200,
+            "headers": json_headers(),
+            "body": json.dumps(
+                {
+                    "issuer": base,
+                    "resource": base,
+                    "grant_types_supported": [],
+                    "response_types_supported": [],
+                    "token_endpoint_auth_methods_supported": ["none"],
+                }
+            ),
         }
 
     # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
