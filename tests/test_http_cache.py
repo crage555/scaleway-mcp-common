@@ -121,3 +121,103 @@ def test_blob_source_concurrent_load_raises():
     with pytest.raises(SourceUnavailable, match="still loading"):
         src.ensure()
     src._guard.exit("k")
+
+
+# --- fetch_many: keep-alive session (issue #35) -------------------------
+
+import http.server
+import threading
+import urllib.error
+import urllib.parse
+
+from scw_mcp import fetch_many
+
+
+class _CountingHandler(http.server.BaseHTTPRequestHandler):
+    """Serves /page?n=<i> as body[i>0]; `close_after_first` closes the
+    connection after the first response (stale idle keep-alive)."""
+
+    protocol_version = "HTTP/1.1"
+    close_after_first = False
+    connections = 0
+    requests = 0
+
+    def do_GET(self):
+        type(self).requests += 1
+        n = int(
+            urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(
+                "n", ["0"]
+            )[0]
+        )
+        body = f"page-{n}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        if type(self).close_after_first and type(self).requests == 1:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+    def setup(self):
+        type(self).connections += 1
+        super().setup()
+
+
+def _serve(handler_cls):
+    handler_cls.connections = 0
+    handler_cls.requests = 0
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{srv.server_address[1]}"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_fetch_many_reuses_one_connection():
+    for base in _serve(_CountingHandler):
+        bodies = fetch_many(
+            f"{base}/page",
+            [{"n": 0}, {"n": 1}, {"n": 2}, {}],
+            5,
+            headers={"X-Auth-Token": "secret"},
+        )
+    assert [b.decode() for b in bodies] == ["page-0", "page-1", "page-2", "page-0"]
+    assert _CountingHandler.connections == 1  # one handshake for N requests
+    assert _CountingHandler.requests == 4
+
+
+def test_fetch_many_retries_stale_connection_once():
+    class _Stale(_CountingHandler):
+        close_after_first = True
+
+    for base in _serve(_Stale):
+        bodies = fetch_many(f"{base}/page", [{"n": 1}, {"n": 2}], 5)
+    assert [b.decode() for b in bodies] == ["page-1", "page-2"]
+    # the closed connection is retried once on a fresh connection
+    assert _Stale.connections == 2
+    assert _Stale.requests == 2
+
+
+def test_fetch_many_raises_http_error_like_http_open():
+    class _Err(_CountingHandler):
+        def do_GET(self):
+            type(self).requests += 1
+            body = b"denied"
+            self.send_response(403)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    for base in _serve(_Err):
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            fetch_many(f"{base}/page", [{"n": 0}], 5)
+    assert exc.value.code == 403
+
+
+def test_fetch_many_rejects_non_http_base_url():
+    with pytest.raises(ValueError, match="absolute http"):
+        fetch_many("ftp://example.com/x", [{}], 5)
