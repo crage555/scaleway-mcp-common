@@ -13,6 +13,14 @@ and active with the v1.4 defaults once the function bundles
   with a made-up version → **400** with JSON-RPC `-32020`
 - [ ] `GET /.well-known/oauth-protected-resource` (no token) → 200, body has
   `resource` (public base URL) and `bearer_methods_supported: ["header"]`
+- [ ] `GET /.well-known/oauth-authorization-server` (no token) → 200 with the
+  minimal "static Bearer only" document (`issuer`/`resource` = base URL,
+  empty `grant_types_supported`/`response_types_supported`,
+  `token_endpoint_auth_methods_supported: ["none"]`); with
+  `MCP_AUTHORIZATION_SERVER` configured → **404**
+- [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
+  limit (only `/health` is exempt, issue #33): >120 requests within 60s from
+  one IP → **429** with `Retry-After`
 - [ ] POST without/with wrong token → **401** and `WWW-Authenticate` contains
   `resource_metadata=".../.well-known/oauth-protected-resource"`
 
