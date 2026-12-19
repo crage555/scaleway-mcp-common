@@ -32,7 +32,14 @@ lines of stdlib — it lands directly in the function zip:
   SHA-256 hash, never plaintext; 429 always with HTTP `Retry-After` **and**
   machine-readable `error.data.retry_after`; JSON-RPC batches capped at 100
   items with no `initialize` in a batch (CPU-DoS protection), and both limits
-  count once per HTTP request, not per batch item (issue #38).
+  count once per HTTP request, not per batch item (issue #38); bucket tables
+  capped at `RATE_LIMIT_MAX_BUCKETS` (default 10k). **Client-IP trust model**
+  (issue #40): the pre-auth limit is keyed on the `X-Real-IP` header, which the
+  Scaleway edge overwrites on every request (unspoofable), falling back to
+  `requestContext.http.sourceIp` and then a shared bucket. `X-Forwarded-For`
+  is client-controllable on Scaleway (the edge does not sanitize it) and is
+  only honored behind `TRUST_X_FORWARDED_FOR=1`, for deployments behind an
+  own trusted reverse proxy.
 - **Error hygiene**: undeclared exceptions → generic 500 (never internal
   details), backend error classes → readable `-32000` (RuntimeError passed
   through, others reduced to the class name), `ValueError` optionally as
