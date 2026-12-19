@@ -499,6 +499,7 @@ def mcp_handle(
     unavailable_exceptions: tuple = (),
     value_error_as_result: bool = False,
     retry_after_s: int = RETRY_AFTER_S,
+    _skip_rate_limits: bool = False,
 ) -> dict:
     """Shared MCP gateway (JSON-RPC over HTTP POST).
 
@@ -527,8 +528,9 @@ def mcp_handle(
 
     # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
     # protects fail-closed/public mode from 401 floods. /health above stays
-    # exempt (monitoring without token).
-    if preauth_rate_limit_hit(_client_ip(event)):
+    # exempt (monitoring without token). Counts once per HTTP request —
+    # batch items dispatch with _skip_rate_limits=True (issue #38).
+    if not _skip_rate_limits and preauth_rate_limit_hit(_client_ip(event)):
         limit = env_int(
             "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
         )
@@ -617,7 +619,7 @@ def mcp_handle(
             )
         )
 
-    if token is not None and rate_limit_hit(token):
+    if token is not None and not _skip_rate_limits and rate_limit_hit(token):
         limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
         return {
             "statusCode": 429,
@@ -717,6 +719,7 @@ def mcp_handle(
                         unavailable_exceptions=unavailable_exceptions,
                         value_error_as_result=value_error_as_result,
                         retry_after_s=retry_after_s,
+                        _skip_rate_limits=True,
                     )
                     if resp["statusCode"] == 202:
                         continue  # notification in batch -> omitted from the response
