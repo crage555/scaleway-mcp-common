@@ -54,6 +54,10 @@ lines of stdlib — it lands directly in the function zip:
   an explicit 405 + `Allow`.
 - **SSRF-hardened HTTP client**: TLS 1.2+ with certificate verification,
   redirects to foreign origins rejected (no credential leak via redirect).
+  Multi-request flows get a keep-alive session (`fetch_many`, issue #35: one
+  TCP+TLS handshake for N sequential GETs with stale-connection retry) and
+  bounded retry for idempotent GETs (`get_with_retry`, issue #41: only
+  connection errors/timeouts and HTTP 500/502/503/504, never 4xx incl. 429).
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
   base64 request bodies, lazy blob loading (`BlobSource`) with TTL cache and
   stale fallback for cold starts, batch support, structured tool output
