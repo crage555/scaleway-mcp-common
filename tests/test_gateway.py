@@ -501,12 +501,31 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
     assert r["statusCode"] == 429
     r = call(method="GET", path="/.well-known/oauth-authorization-server", auth=False)
     assert r["statusCode"] == 429
-    # A different IP (first X-Forwarded-For entry) gets its own bucket
+    # A different X-Real-IP (Scaleway-overwritten, trustworthy) gets its own
+    # bucket — but a spoofed X-Forwarded-For does NOT (client-controllable,
+    # issue #40): same shared bucket -> still 429
     assert (
         call(
             auth=False,
             body=body,
             extra_headers={"X-Forwarded-For": "203.0.113.9, 10.0.0.1"},
+        )["statusCode"]
+        == 429
+    )
+    assert (
+        call(auth=False, body=body, extra_headers={"X-Real-IP": "203.0.113.9"})[
+            "statusCode"
+        ]
+        == 401
+    )
+    # TRUST_X_FORWARDED_FOR=1 (own trusted reverse proxy in front): XFF is
+    # honored again
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "1")
+    assert (
+        call(
+            auth=False,
+            body=body,
+            extra_headers={"X-Forwarded-For": "203.0.113.10, 10.0.0.1"},
         )["statusCode"]
         == 401
     )
@@ -1051,3 +1070,27 @@ def test_tools_call_structured_content_and_iserror():
     assert res["content"][0]["text"] == "summary"
     assert res["structuredContent"] == {"in_kev": True}
     assert res["isError"] is False
+
+
+def test_client_ip_prefers_x_real_ip_and_ignores_spoofed_xff(monkeypatch):
+    """Issue #40: X-Forwarded-For is client-controllable on Scaleway and must
+    not key the pre-auth rate limit unless explicitly trusted; X-Real-IP is
+    Scaleway-overwritten and wins."""
+    from scw_mcp.gateway import _client_ip
+
+    ev = {
+        "headers": {"X-Real-IP": "198.51.100.7", "X-Forwarded-For": "1.2.3.4, 9.9.9.9"}
+    }
+    assert _client_ip(ev) == "198.51.100.7"
+    # XFF alone is ignored by default -> shared 'unknown' bucket
+    assert _client_ip({"headers": {"X-Forwarded-For": "1.2.3.4"}}) == "unknown"
+    # requestContext fallback still works
+    assert (
+        _client_ip({"requestContext": {"http": {"sourceIp": "203.0.113.1"}}})
+        == "203.0.113.1"
+    )
+    # whitespace-stripped X-Real-IP
+    assert _client_ip({"headers": {"X-Real-IP": " 198.51.100.8 "}}) == "198.51.100.8"
+    # explicit opt-in: XFF is honored again (own trusted proxy in front)
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "1")
+    assert _client_ip(ev) == "1.2.3.4"
