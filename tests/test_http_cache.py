@@ -221,3 +221,136 @@ def test_fetch_many_raises_http_error_like_http_open():
 def test_fetch_many_rejects_non_http_base_url():
     with pytest.raises(ValueError, match="absolute http"):
         fetch_many("ftp://example.com/x", [{}], 5)
+
+
+# --- get_with_retry: bounded retry for idempotent GETs (issue #41) ------
+
+import urllib.error
+
+from scw_mcp import get_with_retry
+
+
+class _Resp:
+    def __init__(self, data=b"ok"):
+        self._data = data
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_get_with_retry_recovers_from_transient_5xx(monkeypatch):
+    calls = []
+    sleeps = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(url, 503, "Unavailable", {}, None)
+        return _Resp(b"page-3")
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: sleeps.append(s))
+    assert (
+        get_with_retry("https://api.example.com/page?n=3", 5, attempts=3) == b"page-3"
+    )
+    assert len(calls) == 3
+    assert len(sleeps) == 2  # backoff only between attempts
+    # jittered backoff: 0.5*backoff_s .. 1.5*backoff_s
+    assert all(0.25 <= s <= 0.75 for s in sleeps)
+
+
+def test_get_with_retry_recovers_from_connection_error(monkeypatch):
+    calls = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        if len(calls) < 2:
+            raise urllib.error.URLError(OSError("connection reset"))
+        return _Resp(b"ok")
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: None)
+    assert get_with_retry("https://api.example.com/x", 5, attempts=2) == b"ok"
+    assert len(calls) == 2
+
+
+def test_get_with_retry_never_retries_4xx(monkeypatch):
+    calls = []
+    sleeps = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: sleeps.append(s))
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        get_with_retry("https://api.example.com/x", 5)
+    assert exc.value.code == 404
+    assert len(calls) == 1  # no retry on 4xx
+    assert sleeps == []
+
+
+def test_get_with_retry_never_retries_429(monkeypatch):
+    calls = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: None)
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        get_with_retry("https://api.example.com/x", 5)
+    assert exc.value.code == 429
+    assert len(calls) == 1  # consumers run their own rate limits
+
+
+def test_get_with_retry_gives_up_after_attempts(monkeypatch):
+    calls = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: None)
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        get_with_retry("https://api.example.com/x", 5, attempts=3, backoff_s=0.1)
+    assert exc.value.code == 502
+    assert len(calls) == 3  # bounded: exactly `attempts`, never more
+
+
+def test_get_with_retry_attempts_lower_bound_one(monkeypatch):
+    calls = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        raise urllib.error.URLError(OSError("boom"))
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: None)
+    with pytest.raises(urllib.error.URLError):
+        get_with_retry("https://api.example.com/x", 5, attempts=0)
+    assert len(calls) == 1  # attempts>=1, broken config disables retries
+
+
+def test_get_with_retry_success_on_first_try(monkeypatch):
+    calls = []
+    sleeps = []
+
+    def fake_open(url, timeout_s, data=None, headers=None):
+        calls.append(url)
+        return _Resp(b"direct")
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda s: sleeps.append(s))
+    assert get_with_retry("https://api.example.com/x", 5) == b"direct"
+    assert len(calls) == 1
+    assert sleeps == []

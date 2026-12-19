@@ -9,7 +9,8 @@ Module layout:
 - ratelimit: rate_limit_hit (sliding window per token, only after auth),
              preauth_rate_limit_hit (sliding window per client IP, before auth)
 - http:      TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls,
-             fetch_many (keep-alive session, one handshake for N requests)
+             fetch_many (keep-alive session, one handshake for N requests),
+             get_with_retry (bounded retry for idempotent GETs)
 - validate:  env/env_int/parse_limit/validate_limit_offset/validate_cap/
              wrap_result/jsonrpc_error/cors_preflight/normalize_cve
 - audit:     audit_log (no token reference)
@@ -35,6 +36,7 @@ from .http import (
     SameOriginRedirectHandler,
     fetch_many,
     fetch_urls,
+    get_with_retry,
     http_open,
 )
 from .ratelimit import (
@@ -76,6 +78,7 @@ __all__ = [
     "env_int",
     "fetch_many",
     "fetch_urls",
+    "get_with_retry",
     "hash_args",
     "http_open",
     "json_headers",
