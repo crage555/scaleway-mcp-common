@@ -73,13 +73,21 @@ def _public_error(e: BaseException) -> str:
 
 
 def _client_ip(event: dict) -> str:
-    """Client IP for the pre-auth rate limit: first X-Forwarded-For entry
-    (gateway), else requestContext.http.sourceIp, else 'unknown' (shared bucket -
-    withholding the IP does not open a hole)."""
+    """Client IP for the pre-auth rate limit (issue #40): X-Real-IP header
+    (Scaleway overwrites it even if the client sent it — trustworthy),
+    else requestContext.http.sourceIp, else 'unknown' (shared bucket -
+    withholding the IP does not open a hole). X-Forwarded-For is CLIENT-
+    CONTROLLABLE on Scaleway (the edge does not sanitize it) and is only
+    honored behind TRUST_X_FORWARDED_FOR=1 for deployments behind an own
+    trusted reverse proxy."""
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-    xff = headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip() or "unknown"
+    if env("TRUST_X_FORWARDED_FOR", "") == "1":
+        xff = headers.get("x-forwarded-for", "")
+        if xff:
+            return xff.split(",")[0].strip() or "unknown"
+    real_ip = headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
     rc = event.get("requestContext") or {}
     source = (rc.get("http") or {}).get("sourceIp") or event.get("sourceIp")
     return source if isinstance(source, str) and source else "unknown"
