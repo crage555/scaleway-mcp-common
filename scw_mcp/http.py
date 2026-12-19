@@ -1,6 +1,6 @@
 """HTTP helpers: hardened opener (TLS 1.2+, same-origin redirect protection),
-simple URL fetch with retry, and a keep-alive session for multi-request
-flows (issue #35). stdlib only.
+simple URL fetch with retry, bounded retry for idempotent GETs (issue #41),
+and a keep-alive session for multi-request flows (issue #35). stdlib only.
 
 Scaleway API auth note (api.scaleway.com): send the IAM application secret
 key as `X-Auth-Token: <secret-key>`, NOT as `Authorization: Bearer` — with an
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import http.client
 import io
+import secrets
 import ssl
 import time
 import urllib.error
@@ -18,6 +19,11 @@ import urllib.parse
 import urllib.request
 
 USER_AGENT = "scw-mcp/1.0"
+
+# Transient HTTP statuses worth a retry (issue #41): 501 Not Implemented and
+# 505 HTTP Version Not Supported are permanent; 429 is deliberately NOT
+# retried — consumers run their own rate limits.
+RETRYABLE_STATUSES = (500, 502, 503, 504)
 
 
 class SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -152,3 +158,27 @@ def fetch_many(base_url, params_list, timeout_s, headers=None):
     finally:
         conn.close()
     return bodies
+
+
+def get_with_retry(url, timeout_s, headers=None, attempts=2, backoff_s=0.5):
+    """Idempotent GET with bounded retry (issue #41): a single transient
+    blip (connection error, timeout, HTTP 500/502/503/504) no longer fails
+    a whole multi-request flow. Only transient conditions are retried —
+    4xx (incl. 429) raise immediately, like http_open. Jittered backoff
+    between attempts; `attempts` is the TOTAL attempt count (>= 1).
+    Returns the response body as bytes."""
+    n = max(1, attempts)
+    for attempt in range(n):
+        try:
+            with http_open(url, timeout_s, headers=headers) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            # HTTPError subclasses URLError — check the response status first
+            if exc.code not in RETRYABLE_STATUSES or attempt + 1 >= n:
+                raise
+        except (urllib.error.URLError, OSError):
+            # connection reset/refused, DNS, TLS handshake, socket timeout
+            if attempt + 1 >= n:
+                raise
+        time.sleep(backoff_s * (0.5 + secrets.randbelow(1001) / 1000))
+    raise AssertionError("unreachable")
