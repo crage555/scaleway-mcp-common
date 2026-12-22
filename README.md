@@ -48,6 +48,9 @@ output, RFC 8414/9728 discovery — all active out of the box.
   the secret is missing); token set → timing-safe Bearer.
 - `call_tool` returns a plain string, or `{"text": ..., "isError"?: bool,
   "structuredContent"?: dict}` for MCP structured output.
+- Recommended: `value_error_as_result=True` — input validation errors then
+  come back as `isError` tool results instead of a generic 500, as the MCP
+  spec recommends for self-correcting clients (SEP-1303).
 
 ## Extended example (readiness, blob loading)
 
@@ -99,7 +102,8 @@ never answers a raw platform 500.
 
 **Protocol & batch**
 - `initialize` (with `protocolVersion` negotiation, never a blind echo;
-  supported: `SUPPORTED_PROTOCOL_VERSIONS`, default `2025-06-18`), `ping`,
+  supported: `2025-11-25` and `2025-06-18` — unknown/missing versions get
+  answered with the newest supported, `2025-11-25`), `ping`,
   `tools/list`, `tools/call`, `resources/list|read|templates/list`,
   `prompts/list|get` (advertised via `capabilities` only when wired),
   `logging/setLevel`, `notifications/*` → 202
@@ -182,6 +186,13 @@ never answers a raw platform 500.
   TCP+TLS handshake for N sequential GETs with stale-connection retry) and
   bounded retry for idempotent GETs (`get_with_retry`, issue #41: only
   connection errors/timeouts and HTTP 500/502/503/504, never 4xx incl. 429).
+- **MCP spec posture** (issue #51): supported revisions `2025-11-25` and
+  `2025-06-18`; the 2025-11-25 additions are optional capabilities that pass
+  through untouched (tool/resource/prompt `icon`, `serverInfo.description`).
+  Static-token deployments deliberately serve no `authorization_servers`
+  entry — the RFC 8414 document with empty grant types signals "static
+  Bearer only" (issue #30). The 2026-07-28 generation change is tracked in
+  issue #51 (hold until consumer pull).
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
   base64 request bodies, lazy blob loading with stale fallback for cold
   starts, batch support, structured tool output, protocolVersion

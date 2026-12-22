@@ -20,7 +20,7 @@ Behavior:
 - undeclared exceptions -> generic HTTP 500 (never internal details).
 - initialize negotiates protocolVersion: echoes the client version only if
   supported (SUPPORTED_PROTOCOL_VERSIONS), else answers with the newest
-  supported one (default 2025-06-18).
+  supported one (default 2025-11-25).
 - POST requests with an MCP-Protocol-Version header are checked: unsupported
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
 - RFC 9728: GET /.well-known/oauth-protected-resource is public (no token,
@@ -58,10 +58,13 @@ _log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 5_500_000  # Scaleway payload limit 6 MiB -> early 413
 MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
-DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+DEFAULT_PROTOCOL_VERSION = "2025-11-25"
 # versions this gateway actually implements (newest first); initialize echoes
-# the client version only if listed here, else answers with the newest
-SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18",)
+# the client version only if listed here, else answers with the newest.
+# 2025-11-25 (issue #51): method surface identical to 2025-06-18 — the
+# revision's changes are optional server capabilities (icons, elicitation)
+# or AS-side (OIDC discovery); see the issue's MUST-by-MUST analysis.
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18")
 RETRY_AFTER_S = 30  # 503 Retry-After for unavailable_exceptions
 
 

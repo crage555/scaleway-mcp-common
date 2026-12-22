@@ -738,9 +738,13 @@ def test_initialize_negotiates_protocol_version(monkeypatch):
         )
         return json.loads(_call(body)["body"])["result"]["protocolVersion"]
 
-    assert init("2025-06-18") == "2025-06-18"  # supported -> echoed
-    assert init("1999-01-01") == "2025-06-18"  # unsupported -> newest supported
-    assert init(None) == "2025-06-18"  # missing -> default
+    # both supported revisions are echoed (issue #51 step 1: 2025-11-25)
+    assert init("2025-11-25") == "2025-11-25"
+    assert init("2025-06-18") == "2025-06-18"
+    # unsupported/missing -> newest supported (2025-11-25), never a blind echo
+    assert init("2026-07-28") == "2025-11-25"  # future revision: negotiate down
+    assert init("1999-01-01") == "2025-11-25"  # garbage -> newest supported
+    assert init(None) == "2025-11-25"  # missing -> default
 
 
 def test_mcp_protocol_version_header_check(monkeypatch):
@@ -759,13 +763,18 @@ def test_mcp_protocol_version_header_check(monkeypatch):
             health_info={},
         )
 
-    # supported version -> 200
+    # both supported versions -> 200
+    assert call({"MCP-Protocol-Version": "2025-11-25"})["statusCode"] == 200
     assert call({"MCP-Protocol-Version": "2025-06-18"})["statusCode"] == 200
-    # unsupported version -> 400 / -32020
+    # unsupported version -> 400 / -32020 (message lists the supported set)
     r = call({"MCP-Protocol-Version": "1999-01-01"})
     assert r["statusCode"] == 400
     assert json.loads(r["body"])["error"]["code"] == -32020
+    assert "2025-11-25" in json.loads(r["body"])["error"]["message"]
+    assert "2025-06-18" in json.loads(r["body"])["error"]["message"]
     assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    # 2026-07-28 is NOT supported yet (issue #51: hold) -> 400, negotiate via initialize
+    assert call({"MCP-Protocol-Version": "2026-07-28"})["statusCode"] == 400
     # header lookup case-insensitive; absent header allowed (backwards compat)
     assert call({"mcp-protocol-version": "2025-06-18"})["statusCode"] == 200
     assert call()["statusCode"] == 200
