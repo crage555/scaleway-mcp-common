@@ -79,7 +79,9 @@ handle = make_handle(
 stale data if a refresh fails, and raises `SourceUnavailable` on a cold start
 failure — which the gateway turns into a 503 + `Retry-After` instead of a 500.
 `GET /health` reports the `readiness` fields and flips to 503/degraded when
-not ready.
+not ready. A `readiness` callback that raises (backend ping down, consumer
+bug) degrades to the same JSON 503 — `/health` is the monitoring endpoint and
+never answers a raw platform 500.
 
 ## Modules
 

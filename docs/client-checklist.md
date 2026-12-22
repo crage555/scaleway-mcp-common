@@ -28,6 +28,10 @@ and active with the v1.4 defaults once the function bundles
 - [ ] `GET /health` (no token) → 200 with `{"status": "healthy", "ready": true, ...}`;
   if the consumer wired the `readiness` callback (e.g. `blob_loaded`), the extra
   fields are present; not ready → **503** with `status: "degraded"`
+- [ ] Degrade-safety of the readiness callback (issue #48): temporarily make the
+  callback raise (e.g. point its backend check at a closed port, redeploy) →
+  `GET /health` still answers **503 JSON** with `ready: false` — never a raw
+  platform 500; the log shows a `readiness callback raised <Class>` WARNING
 
 ## Limits & error handling
 - [ ] >120 unauthenticated requests within 60s from one IP → **429** with HTTP
