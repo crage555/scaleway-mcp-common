@@ -7,10 +7,11 @@ and active with the current defaults (v1.9) once the function bundles
 
 ## Discovery & protocol
 - [ ] `initialize` with your client `protocolVersion` → response echoes it
-  only if supported (`SUPPORTED_PROTOCOL_VERSIONS`), otherwise the newest
-  supported version (default `2025-06-18`) — never a blind echo
-- [ ] Follow-up POST with header `MCP-Protocol-Version: 2025-06-18` → 200;
-  with a made-up version → **400** with JSON-RPC `-32020`
+  only if supported (`SUPPORTED_PROTOCOL_VERSIONS`: `2025-11-25`, `2025-06-18`),
+  otherwise the newest supported version (`2025-11-25`) — never a blind echo
+- [ ] Follow-up POST with header `MCP-Protocol-Version: 2025-11-25` (or
+  `2025-06-18`) → 200; with a made-up version → **400** with JSON-RPC
+  `-32020` and both supported versions in the message
 - [ ] `GET /.well-known/oauth-protected-resource` (no token) → 200, body has
   `resource` (public base URL) and `bearer_methods_supported: ["header"]`
 - [ ] `GET /.well-known/oauth-authorization-server` (no token) → 200 with the
