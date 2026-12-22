@@ -55,10 +55,14 @@ def check_auth(event: dict, token: str) -> bool:
 def unauthorized(resource_metadata: str | None = None) -> dict:
     """401 with WWW-Authenticate. If resource_metadata is given, the challenge
     carries `resource_metadata="<url>"` per RFC 9728 so OAuth-capable clients
-    can discover the protected-resource metadata document."""
+    can discover the protected-resource metadata document. Quotes and
+    backslashes are stripped before embedding (issue #50): the value can
+    originate from the client-controlled Host header, and structural
+    characters would break the quoted-string of the challenge."""
     challenge = 'Bearer realm="mcp"'
     if resource_metadata:
-        challenge += f', resource_metadata="{resource_metadata}"'
+        safe = str(resource_metadata).replace('"', "").replace("\\", "")
+        challenge += f', resource_metadata="{safe}"'
     return {
         "statusCode": 401,
         "headers": json_headers({"WWW-Authenticate": challenge}),
