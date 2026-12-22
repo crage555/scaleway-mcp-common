@@ -934,6 +934,51 @@ def test_health_readiness(monkeypatch):
     assert r["headers"]["X-Content-Type-Options"] == "nosniff"
 
 
+def test_health_readiness_raising_degrades_not_crashes(monkeypatch):
+    """Issue #48: a raising readiness callback (backend ping down, consumer
+    bug) must degrade /health to a JSON 503 — never a raw platform 500 on
+    the monitoring endpoint."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def call(readiness):
+        return mcp_handle(
+            _event(method="GET", path="/health", auth=False),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={"fn": "test"},
+            readiness=readiness,
+        )
+
+    def boom():
+        raise RuntimeError("backend down")
+
+    for bad in (boom, lambda: (_ for _ in ()).throw(OSError("net")), lambda: None):
+        r = call(bad)
+        assert r["statusCode"] == 503, bad
+        body = json.loads(r["body"])
+        assert body["status"] == "degraded"
+        assert body["ready"] is False
+        assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+
+    # GET fallback path (any other GET, valid token) degrades the same way
+    r = mcp_handle(
+        _event(method="GET", path="/other"),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={"fn": "test"},
+        readiness=boom,
+    )
+    assert r["statusCode"] == 503
+    assert json.loads(r["body"])["ready"] is False
+
+
 def test_pagination_tools_list(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")

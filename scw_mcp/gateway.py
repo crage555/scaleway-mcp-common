@@ -137,9 +137,22 @@ def _paginate(items: list, params: dict, request_id, key: str):
 def _health_response(health_info: dict, readiness: Callable[[], dict] | None) -> dict:
     """GET /health: status stays "healthy"/"degraded" (backwards compatible),
     plus a "ready" flag and any extra fields from the optional readiness
-    callback (e.g. {"blob_loaded": True}). Not ready -> HTTP 503."""
-    extra = dict(readiness()) if readiness else {}
-    ready = bool(extra.pop("ready", True))
+    callback (e.g. {"blob_loaded": True}). Not ready -> HTTP 503.
+    A raising readiness callback (backend ping down, consumer bug) degrades
+    to ready=False — /health is the monitoring endpoint and must answer
+    JSON, never crash with a raw platform 500 (issue #48)."""
+    extra: dict = {}
+    ready = True
+    if readiness is not None:
+        try:
+            extra = dict(readiness())
+            ready = bool(extra.pop("ready", True))
+        except Exception as exc:
+            _log.warning(
+                "readiness callback raised %s - /health reports degraded",
+                type(exc).__name__,
+            )
+            ready = False
     body = {
         "status": "healthy" if ready else "degraded",
         "ready": ready,
