@@ -354,3 +354,35 @@ def test_get_with_retry_success_on_first_try(monkeypatch):
     assert get_with_retry("https://api.example.com/x", 5) == b"direct"
     assert len(calls) == 1
     assert sleeps == []
+
+
+def test_loading_guard_lock_guarded_and_thread_safe():
+    """Issue #49: enter/exit must be atomic — the check-then-add would be
+    racy without the lock, silently degrading the duplicate-load guard."""
+    import threading
+
+    from scw_mcp.cache import LoadingGuard
+
+    g = LoadingGuard()
+    assert g.enter("k1") is True
+    assert "k1" in g
+    assert g.enter("k1") is False  # duplicate load rejected
+    g.exit("k1")
+    assert "k1" not in g
+    assert g.enter("k1") is True  # re-enter after exit
+
+    # thread race: exactly one winner among N concurrent enters
+    g2 = LoadingGuard()
+    barrier = threading.Barrier(8)
+    wins = []
+
+    def racer(i):
+        barrier.wait()
+        wins.append(g2.enter("shared"))
+
+    threads = [threading.Thread(target=racer, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(wins) == 1  # exactly one True

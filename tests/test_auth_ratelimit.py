@@ -137,3 +137,25 @@ def test_window_hit_caps_table_at_one_bucket_min(monkeypatch):
     for i in range(5):
         assert preauth_rate_limit_hit(f"192.0.2.{i}") is False
     assert len(rl._PREAUTH_BUCKETS) == 1
+
+
+def test_unauthorized_strips_structural_chars_from_resource_metadata():
+    """Issue #50: the resource_metadata value can originate from the
+    client-controlled Host header — quotes/backslashes must not break the
+    quoted-string of the WWW-Authenticate challenge."""
+    nasty = 'https://x.example"; foo="bar\\'
+    resp = unauthorized(resource_metadata=nasty)
+    challenge = resp["headers"]["WWW-Authenticate"]
+    # only the two delimiter pairs survive — the attacker quotes are gone,
+    # the quoted-string cannot be broken out of anymore
+    assert challenge.count('"') == 4  # realm + resource_metadata delimiters
+    assert '\\"' not in challenge
+    assert challenge.startswith('Bearer realm="mcp"')
+    assert challenge.endswith('resource_metadata="https://x.example; foo=bar"')
+    # clean URLs pass through unchanged
+    clean = unauthorized(
+        resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"
+    )
+    assert clean["headers"]["WWW-Authenticate"].endswith(
+        ', resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
+    )

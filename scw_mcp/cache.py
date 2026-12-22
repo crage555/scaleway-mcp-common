@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import OrderedDict
 
@@ -52,22 +53,28 @@ class TTLCache:
 
 class LoadingGuard:
     """Keys currently being loaded (cold start); enter() returns False if the
-    key is already loading, so duplicate loads raise instead of piling up."""
+    key is already loading, so duplicate loads raise instead of piling up.
+    enter/exit are lock-guarded — the check-then-add would be racy without
+    the lock (issue #49), silently degrading the duplicate-load protection."""
 
     def __init__(self):
         self._loading = set()
+        self._lock = threading.Lock()
 
     def enter(self, key):
-        if key in self._loading:
-            return False
-        self._loading.add(key)
-        return True
+        with self._lock:
+            if key in self._loading:
+                return False
+            self._loading.add(key)
+            return True
 
     def exit(self, key):
-        self._loading.discard(key)
+        with self._lock:
+            self._loading.discard(key)
 
     def __contains__(self, key):
-        return key in self._loading
+        with self._lock:
+            return key in self._loading
 
 
 class SourceUnavailable(Exception):
