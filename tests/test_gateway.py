@@ -1233,3 +1233,48 @@ def test_client_ip_prefers_x_real_ip_and_ignores_spoofed_xff(monkeypatch):
     # explicit opt-in: XFF is honored again (own trusted proxy in front)
     monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "1")
     assert _client_ip(ev) == "1.2.3.4"
+
+
+def test_401_challenge_survives_hostile_host_header_end_to_end(monkeypatch):
+    """Issue #50 end-to-end: the 401 challenge's resource_metadata derives
+    from the client-controlled Host header — quotes/backslashes must not
+    break the quoted-string on the real mcp_handle path (the unit test pins
+    unauthorized(); this exercises _public_base_url -> unauthorized)."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.delenv("MCP_PUBLIC_BASE_URL", raising=False)
+
+    hostile = 'fn-123.functions.example.com"; foo="bar\\'
+    r = mcp_handle(
+        _event(auth=False, extra_headers={"Host": hostile}),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert r["statusCode"] == 401
+    challenge = r["headers"]["WWW-Authenticate"]
+    # well-formed quoted-string: exactly the realm + resource_metadata pairs
+    assert challenge.count('"') == 4
+    assert challenge.startswith('Bearer realm="mcp"')
+    assert "foo=" in challenge  # hostile content survives as harmless text
+    # and the JSON metadata document stays valid JSON regardless of Host
+    r = mcp_handle(
+        _event(
+            method="GET",
+            path="/.well-known/oauth-protected-resource",
+            auth=False,
+            extra_headers={"Host": hostile},
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert r["statusCode"] == 200
+    meta = json.loads(r["body"])  # JSON escaping handles any Host content
+    assert meta["resource"].startswith("https://fn-123.functions.example.com")
