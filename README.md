@@ -165,7 +165,10 @@ never answers a raw platform 500.
 
 - **Auth**: timing-safe Bearer comparison, fail-closed on empty token, public
   only when explicitly `token=None`, 401 with `WWW-Authenticate`, token-length
-  and non-ASCII hygiene warnings at load time.
+  and non-ASCII hygiene warnings at load time. Structural characters in the
+  401 challenge are escaped: `resource_metadata` can derive from the
+  client-controlled Host header, quotes/backslashes cannot break the
+  quoted-string (issue #50).
 - **Rate limiting**: pre-auth per client IP *plus* per-token sliding window;
   bucket keys are SHA-256 hashes, never plaintext; JSON-RPC batches capped at
   100 items; both limits count once per HTTP request; bucket tables capped
