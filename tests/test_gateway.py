@@ -1277,4 +1277,7 @@ def test_401_challenge_survives_hostile_host_header_end_to_end(monkeypatch):
     )
     assert r["statusCode"] == 200
     meta = json.loads(r["body"])  # JSON escaping handles any Host content
-    assert meta["resource"].startswith("https://fn-123.functions.example.com")
+    # exact match, not a substring check — the resource is deterministically
+    # "https://" + Host and must survive the hostile content byte-for-byte
+    # (CodeQL: incomplete URL substring sanitization on startswith)
+    assert meta["resource"] == f"https://{hostile}"
