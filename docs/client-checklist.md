@@ -2,7 +2,7 @@
 
 Run against the deployed function URL. All checks are read-only probes;
 use a throwaway token for the authed ones. Everything below is non-breaking
-and active with the v1.4 defaults once the function bundles
+and active with the current defaults (v1.9) once the function bundles
 `scw_mcp` at the pinned SHA.
 
 ## Discovery & protocol
@@ -93,11 +93,18 @@ handle = make_handle(
     health_info={"function": "x"},
     list_prompts=list_prompts,          # optional: enables prompts/list|get
     get_prompt=get_prompt,              # optional
-    readiness=lambda: {"ready": src.is_loaded(), "blob_loaded": src.is_loaded()},  # optional: /health readiness
+    readiness=lambda: {  # optional: /health readiness
+        "ready": src.peek()[0] is not None,
+        "blob_loaded": src.peek()[0] is not None,
+    },
 )
 ```
 
 Optional env knobs: `PREAUTH_RATE_LIMIT_PER_MINUTE` (default 120, 0=off),
-`RATE_LIMIT_PER_MINUTE` (default 60, 0=off), `MCP_PUBLIC_BASE_URL` (RFC 9728
-resource URL if the Host header is not the public URL),
-`MCP_AUTHORIZATION_SERVER` (optional, appears in the metadata document).
+`RATE_LIMIT_PER_MINUTE` (default 60, 0=off), `RATE_LIMIT_MAX_BUCKETS`
+(default 10k, caps the in-memory bucket tables), `TRUST_X_FORWARDED_FOR`
+(off by default; `1` only behind an own trusted reverse proxy — the
+pre-auth limit otherwise keys on the Scaleway-overwritten `X-Real-IP`),
+`MCP_PUBLIC_BASE_URL` (RFC 9728 resource URL if the Host header is not the
+public URL), `MCP_AUTHORIZATION_SERVER` (optional, appears in the metadata
+document). See the README configuration table for the full reference.

@@ -192,12 +192,15 @@ never answers a raw platform 500.
 Deploy the package into your function zip either by vendoring it or via the
 `bundle:` input of
 [crage555/scaleway-functions-deploy](https://github.com/crage555/scaleway-functions-deploy)
-(SHA-pinned `owner/repo@<sha>`). If your repo ships its own LICENSE (or any
-other file also present here), scope the bundle to the package subdir — the
-deploy merges bundles into the zip root and fails fast on collisions:
+(SHA-pinned `owner/repo@<sha>`). Bundle at the **repo root** so the zip gets
+`scw_mcp/` as a package — never use the `:subdir` form (`:scw_mcp`): the deploy
+flattens bundle contents into the zip root, `http.py` would shadow the stdlib
+`http` module and the function dies at boot (issue #29). If your repo ships its
+own LICENSE or another file also present here, exclude it via
+`package.patterns` (`!LICENSE`, …) so the merge never collides (issue #26):
 
 ```
-bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>:scw_mcp"
+bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
 ```
 
 ## Verifying a consumer
