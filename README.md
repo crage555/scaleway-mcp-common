@@ -9,7 +9,7 @@ Compared to the official MCP SDK (47-package dependency tree) and to reference
 servers (no auth, no limits), `scw_mcp` ships the complete production wrapper
 in ~1k lines of stdlib.
 
-Pin to the latest release tag (e.g. `v1.9`) or a 40-char commit SHA — see
+Pin to the latest release tag (e.g. `v2.0`) or a 40-char commit SHA — see
 [Deploying into a function zip](#deploying-into-a-function-zip).
 
 ## Contents

@@ -2,7 +2,7 @@
 
 Run against the deployed function URL. All checks are read-only probes;
 use a throwaway token for the authed ones. Everything below is non-breaking
-and active with the current defaults (v1.9) once the function bundles
+and active with the current defaults (v2.0) once the function bundles
 `scw_mcp` at the pinned SHA.
 
 ## Discovery & protocol
