@@ -707,9 +707,16 @@ def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
         'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
         in r["headers"]["WWW-Authenticate"]
     )
-    # without env: base URL falls back to the Host header
+    # without env, static token (no AS): the 401 challenge deliberately omits
+    # the RFC 9728 discovery link (issue #60) — there is nothing to discover
     monkeypatch.delenv("MCP_PUBLIC_BASE_URL")
     monkeypatch.delenv("MCP_AUTHORIZATION_SERVER")
+    r = call(
+        auth=False, body="{}", extra_headers={"Host": "fn-123.functions.example.com"}
+    )
+    assert r["headers"]["WWW-Authenticate"] == 'Bearer realm="mcp"'
+    # with an AS configured the link returns, Host header as base fallback
+    monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
     r = call(
         auth=False, body="{}", extra_headers={"Host": "fn-123.functions.example.com"}
     )
@@ -717,6 +724,7 @@ def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
         'resource_metadata="https://fn-123.functions.example.com/.well-known/oauth-protected-resource"'
         in r["headers"]["WWW-Authenticate"]
     )
+    monkeypatch.delenv("MCP_AUTHORIZATION_SERVER")
     r = call(
         method="GET",
         path="/.well-known/oauth-protected-resource",
@@ -1243,6 +1251,8 @@ def test_401_challenge_survives_hostile_host_header_end_to_end(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.delenv("MCP_PUBLIC_BASE_URL", raising=False)
+    # AS configured so the challenge carries resource_metadata (gate, issue #60)
+    monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
 
     hostile = 'fn-123.functions.example.com"; foo="bar\\'
     r = mcp_handle(
@@ -1281,3 +1291,114 @@ def test_401_challenge_survives_hostile_host_header_end_to_end(monkeypatch):
     # "https://" + Host and must survive the hostile content byte-for-byte
     # (CodeQL: incomplete URL substring sanitization on startswith)
     assert meta["resource"] == f"https://{hostile}"
+
+
+def test_401_challenge_omits_resource_metadata_in_static_mode(monkeypatch):
+    """Issue #60: without MCP_AUTHORIZATION_SERVER the 401 challenge must not
+    advertise the RFC 9728 discovery link — it dead-ends (no
+    authorization_servers entry) and can derail auth auto-detection."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("MCP_PUBLIC_BASE_URL", "https://mcp.example.com")
+    monkeypatch.delenv("MCP_AUTHORIZATION_SERVER", raising=False)
+
+    def call():
+        return mcp_handle(
+            _event(auth=False, body="{}"),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    r = call()
+    assert r["statusCode"] == 401
+    assert r["headers"]["WWW-Authenticate"] == 'Bearer realm="mcp"'
+    # the well-known document itself stays served (public, unchanged)
+    r = mcp_handle(
+        _event(method="GET", path="/.well-known/oauth-protected-resource", auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert r["statusCode"] == 200
+    assert "authorization_servers" not in json.loads(r["body"])
+
+
+def test_mcp_log_unauth_probe_fingerprint(monkeypatch, caplog):
+    """Issue #60: with MCP_LOG_UNAUTH set, requests without a valid Bearer are
+    fingerprinted (method, path, UA) incl. public endpoints; without the flag
+    nothing is logged. Metadata only, never bodies or tokens."""
+    import logging
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("MCP_LOG_UNAUTH", "1")
+    caplog.set_level(logging.INFO)
+
+    # unauthenticated GET /health (public endpoint) is fingerprinted
+    mcp_handle(
+        _event(
+            method="GET",
+            path="/health",
+            auth=False,
+            extra_headers={"User-Agent": "probe-agent/1.0"},
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    probe_logs = [r for r in caplog.records if "unauth probe" in r.message]
+    assert len(probe_logs) == 1
+    assert "GET /health" in probe_logs[0].message
+    assert "UA=probe-agent/1.0" in probe_logs[0].message
+
+    # unauthenticated POST -> 401, also fingerprinted
+    caplog.clear()
+    mcp_handle(
+        _event(auth=False, body="{}", extra_headers={"User-Agent": "probe-agent/1.0"}),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    probe_logs = [r for r in caplog.records if "unauth probe" in r.message]
+    assert len(probe_logs) == 1
+    assert "POST /" in probe_logs[0].message
+
+    # authenticated request: no fingerprint
+    caplog.clear()
+    mcp_handle(
+        _event(body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert not [r for r in caplog.records if "unauth probe" in r.message]
+
+    # flag off: nothing logged even unauthenticated
+    caplog.clear()
+    monkeypatch.delenv("MCP_LOG_UNAUTH")
+    mcp_handle(
+        _event(method="GET", path="/health", auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert not [r for r in caplog.records if "unauth probe" in r.message]

@@ -22,8 +22,10 @@ and active with the current defaults (v2.0) once the function bundles
 - [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
   limit (only `/health` is exempt, issue #33): >120 requests within 60s from
   one IP → **429** with `Retry-After`
-- [ ] POST without/with wrong token → **401** and `WWW-Authenticate` contains
-  `resource_metadata=".../.well-known/oauth-protected-resource"`
+- [ ] POST without/with wrong token → **401** with `WWW-Authenticate`;
+  `resource_metadata` appears **only when `MCP_AUTHORIZATION_SERVER` is
+  configured** (static-token deployments omit the discovery link — issue #60);
+  with an AS set the link points at the metadata document
 
 ## Health & readiness
 - [ ] `GET /health` (no token) → 200 with `{"status": "healthy", "ready": true, ...}`;

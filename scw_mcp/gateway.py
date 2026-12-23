@@ -11,7 +11,8 @@ Behavior:
 - GET /health is public (no token) and reports readiness: status "healthy"/
   "degraded" + "ready" flag + extra fields from the optional `readiness`
   callback (e.g. {"blob_loaded": true}); not ready -> 503. Other GET traffic
-  returns the same health status.
+  requires a valid Bearer like POST (401 challenge without one); an
+  authenticated GET returns the same health status.
 - auth optional: token=None -> public, token="" -> fail-closed 401,
   token set -> timing-safe Bearer + rate limit.
 - unavailable_exceptions (e.g. SourceUnavailable) -> 503 + Retry-After.
@@ -534,9 +535,19 @@ def mcp_handle(
     or batch).
     """
     method = event.get("httpMethod", "GET")
+    path = event.get("path") or ""
 
     if method == "OPTIONS":
         return cors_preflight()
+
+    # Opt-in probe fingerprint (issue #60): log method/path/UA of requests
+    # without a valid Bearer, incl. public endpoints, to identify what an
+    # auth auto-detection probe sends. Metadata only, never bodies/tokens.
+    if env("MCP_LOG_UNAUTH", "") and token is not None and not check_auth(event, token):
+        _ua = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get(
+            "user-agent", ""
+        )
+        _log.info("unauth probe: %s %s UA=%s", method, path, _ua)
 
     _body_raw = event.get("body") or ""
     if len(_body_raw.encode("utf-8")) > MAX_BODY_BYTES:
@@ -546,7 +557,6 @@ def mcp_handle(
 
     # GET /health is public (monitoring without token); other GET traffic
     # needs a valid Bearer like POST.
-    path = event.get("path") or ""
     if method == "GET" and path.rstrip("/").endswith("/health"):
         return _health_response(health_info, readiness)
 
@@ -636,7 +646,10 @@ def mcp_handle(
         }
 
     if token is not None and not check_auth(event, token):
-        base = _public_base_url(event)
+        # RFC 9728 discovery link only when an AS is configured (issue #60):
+        # with a static token there is nothing to discover, and the link can
+        # derail auth auto-detection into "no recognizable auth method".
+        base = _public_base_url(event) if env("MCP_AUTHORIZATION_SERVER", "") else None
         return unauthorized(
             resource_metadata=(
                 f"{base}/.well-known/oauth-protected-resource" if base else None
