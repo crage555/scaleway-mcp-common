@@ -125,7 +125,10 @@ never answers a raw platform 500.
 
 **Discovery (RFC 8414 / RFC 9728)**
 - Public `GET /.well-known/oauth-protected-resource` (resource metadata);
-  401 challenges carry `resource_metadata` pointing at it
+  401 challenges carry `resource_metadata` pointing at it **when an
+  authorization server is configured** — static-token deployments omit the
+  discovery link (there is nothing to discover, and it can derail auth
+  auto-detection; issue #60)
 - Public `GET /.well-known/oauth-authorization-server`: minimal
   "static Bearer only" document for static-token deployments; **404** when an
   external `MCP_AUTHORIZATION_SERVER` is configured
@@ -158,6 +161,7 @@ never answers a raw platform 500.
 | `RATE_LIMIT_MAX_BUCKETS` | 10000 | Cap for the in-memory bucket tables (sweep + oldest-first eviction) |
 | `TRUST_X_FORWARDED_FOR` | off | `1` = honor `X-Forwarded-For` for the client IP (only behind an own trusted reverse proxy; see [trust model](#security--hardening-highlights)) |
 | `MCP_PUBLIC_BASE_URL` | Host header | Public base URL for the `.well-known` metadata documents and `resource_metadata` |
+| `MCP_LOG_UNAUTH` | off | `1` = fingerprint unauthenticated requests in the function logs (method, path, User-Agent — never bodies or tokens) to identify auth auto-detection probes (issue #60) |
 | `MCP_AUTHORIZATION_SERVER` | — | External authorization server; changes the 401 challenge and makes the RFC 8414 document 404 |
 | `RATE_WINDOW_SECONDS` | 60 (constant) | Sliding window length; compile-time constant, not configurable via env |
 
@@ -193,8 +197,9 @@ never answers a raw platform 500.
   `2025-06-18`; the 2025-11-25 additions are optional capabilities that pass
   through untouched (tool/resource/prompt `icon`, `serverInfo.description`).
   Static-token deployments deliberately serve no `authorization_servers`
-  entry — the RFC 8414 document with empty grant types signals "static
-  Bearer only" (issue #30). The 2026-07-28 generation change is tracked in
+  entry and omit `resource_metadata` from the 401 challenge — the RFC 8414
+  document with empty grant types signals "static Bearer only" (issue #30,
+  issue #60). The 2026-07-28 generation change is tracked in
   issue #51 (hold until consumer pull).
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
   base64 request bodies, lazy blob loading with stale fallback for cold
