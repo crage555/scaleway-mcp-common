@@ -584,15 +584,6 @@ def mcp_handle(
     if method == "OPTIONS":
         return cors_preflight()
 
-    # Opt-in probe fingerprint (issue #60): log method/path/UA of requests
-    # without a valid Bearer, incl. public endpoints, to identify what an
-    # auth auto-detection probe sends. Metadata only, never bodies/tokens.
-    if env("MCP_LOG_UNAUTH", "") and token is not None and not check_auth(event, token):
-        _ua = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get(
-            "user-agent", ""
-        )
-        _log.info("unauth probe: %s %s UA=%s", method, path, _ua)
-
     _body_raw = event.get("body") or ""
     if len(_body_raw.encode("utf-8")) > MAX_BODY_BYTES:
         return jsonrpc_error(
