@@ -724,6 +724,9 @@ def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
         'resource_metadata="https://fn-123.functions.example.com/.well-known/oauth-protected-resource"'
         in r["headers"]["WWW-Authenticate"]
     )
+    # static mode (no AS): the PRM is not served at all (issue #60, final
+    # step) — the MCP spec requires a PRM to list >= 1 authorization_servers,
+    # and one without the field sends authenticators into a doomed AS lookup
     monkeypatch.delenv("MCP_AUTHORIZATION_SERVER")
     r = call(
         method="GET",
@@ -731,8 +734,20 @@ def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
         auth=False,
         extra_headers={"Host": "fn-123.functions.example.com"},
     )
+    assert r["statusCode"] == 404
+    # with an AS configured the document returns, Host header as base fallback
+    monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
+    r = call(
+        method="GET",
+        path="/.well-known/oauth-protected-resource",
+        auth=False,
+        extra_headers={"Host": "fn-123.functions.example.com"},
+    )
+    assert r["statusCode"] == 200
     assert json.loads(r["body"])["resource"] == "https://fn-123.functions.example.com"
-    assert "authorization_servers" not in json.loads(r["body"])
+    assert json.loads(r["body"])["authorization_servers"] == [
+        "https://auth.example.com"
+    ]
 
 
 def test_initialize_negotiates_protocol_version(monkeypatch):
@@ -1313,7 +1328,7 @@ def test_401_challenge_omits_resource_metadata_in_static_mode(monkeypatch):
     r = call()
     assert r["statusCode"] == 401
     assert r["headers"]["WWW-Authenticate"] == 'Bearer realm="mcp"'
-    # the well-known document itself stays served (public, unchanged)
+    # the well-known document is not served in static mode (issue #60)
     r = mcp_handle(
         _event(method="GET", path="/.well-known/oauth-protected-resource", auth=False),
         None,
@@ -1323,8 +1338,7 @@ def test_401_challenge_omits_resource_metadata_in_static_mode(monkeypatch):
         call_tool=lambda *a: None,
         health_info={},
     )
-    assert r["statusCode"] == 200
-    assert "authorization_servers" not in json.loads(r["body"])
+    assert r["statusCode"] == 404
 
 
 def test_mcp_log_unauth_probe_fingerprint(monkeypatch, caplog):
@@ -1547,9 +1561,9 @@ def test_unknown_well_known_gets_answer_404_not_401(monkeypatch):
     # any other unknown well-known path
     assert call("/.well-known/oauth-authorization-server/billing")["statusCode"] == 404
     assert call("/.well-known/some-future-discovery")["statusCode"] == 404
-    # served discovery paths stay 200 (server card) / 404 (8414) as before
+    # served discovery paths: card 200; PRM and 8414 stay 404 (no AS configured)
     assert call("/server-card")["statusCode"] == 200
-    assert call("/.well-known/oauth-protected-resource")["statusCode"] == 200
+    assert call("/.well-known/oauth-protected-resource")["statusCode"] == 404
     assert call("/.well-known/oauth-authorization-server")["statusCode"] == 404
     # POST to an unknown well-known path stays JSON-RPC territory (401 challenge)
     r = mcp_handle(
