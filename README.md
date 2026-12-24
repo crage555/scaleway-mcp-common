@@ -139,9 +139,10 @@ never answers a raw platform 500.
   authorization server is configured** — static-token deployments omit the
   discovery link (there is nothing to discover, and it can derail auth
   auto-detection; issue #60)
-- Public `GET /.well-known/oauth-authorization-server`: minimal
-  "static Bearer only" document for static-token deployments; **404** when an
-  external `MCP_AUTHORIZATION_SERVER` is configured
+- `GET /.well-known/oauth-authorization-server` answers **404** — a
+  static-token deployment has no authorization server, and a minimal
+  "pseudo-AS" document makes platform authenticators enter the OAuth branch
+  and fail on it (issue #60; supersedes the issue #30 minimal document)
 - Both sit behind the pre-auth per-IP rate limit; only `GET /health` is
   exempt (deliberate policy, issue #33)
 
@@ -174,7 +175,7 @@ never answers a raw platform 500.
 | `MCP_SERVER_CARD_NAME` | `scw-mcp/<name>` | SEP-2127 card name (reverse-DNS, e.g. `com.example/billing`) |
 | `MCP_SERVER_DESCRIPTION` | `MCP server <name>` | SEP-2127 card description (1-100 chars) |
 | `MCP_LOG_UNAUTH` | off | `1` = fingerprint unauthenticated requests in the function logs (method, path, User-Agent — never bodies or tokens) to identify auth auto-detection probes (issue #60) |
-| `MCP_AUTHORIZATION_SERVER` | — | External authorization server; changes the 401 challenge and makes the RFC 8414 document 404 |
+| `MCP_AUTHORIZATION_SERVER` | — | External authorization server; adds `authorization_servers` to the protected-resource metadata and `resource_metadata` to the 401 challenge (the RFC 8414 path stays 404 — the referenced AS owns its own discovery) |
 | `RATE_WINDOW_SECONDS` | 60 (constant) | Sliding window length; compile-time constant, not configurable via env |
 
 ## Security & hardening highlights
@@ -210,10 +211,9 @@ never answers a raw platform 500.
   through untouched (tool/resource/prompt `icon`, `serverInfo.description`).
   The SEP-2127 server card is served publicly at the canonical and legacy
   homes for pre-connection discovery. Static-token deployments deliberately
-  serve no `authorization_servers` entry and omit `resource_metadata` from
-  the 401 challenge — the RFC 8414
-  document with empty grant types signals "static Bearer only" (issue #30,
-  issue #60). The 2026-07-28 generation change is tracked in
+  serve no `authorization_servers` entry, omit `resource_metadata` from the
+  401 challenge, and answer the RFC 8414 path with 404 — there is no AS, and
+  clients fall back to the static-Bearer classification (issue #60). The 2026-07-28 generation change is tracked in
   issue #51 (hold until consumer pull).
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
   base64 request bodies, lazy blob loading with stale fallback for cold
