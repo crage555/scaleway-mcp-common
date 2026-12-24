@@ -123,7 +123,17 @@ never answers a raw platform 500.
 - 429 always carries HTTP `Retry-After` **and** machine-readable
   `error.data.retry_after`
 
-**Discovery (RFC 8414 / RFC 9728)**
+**Discovery (SEP-2127 / RFC 8414 / RFC 9728)**
+- **MCP Server Card (SEP-2127, Final)**: public `GET /server-card` — plus the
+  legacy homes `/.well-known/mcp/server-card` and `/.well-known/mcp/server-card.json`
+  with the identical body, because platform probes (e.g. the Mistral connector
+  setup) still fetch the legacy paths; a card that is not publicly fetchable
+  aborts their auth auto-detection (issue #60). Identity-only: `name` (reverse
+  DNS, default `scw-mcp/<server-info-name>`, override `MCP_SERVER_CARD_NAME`),
+  `description` (1-100 chars, override `MCP_SERVER_DESCRIPTION`), `version`,
+  `remotes` (transport, base URL, supported protocol versions). No tools, no
+  credentials — public by design per the SEP security posture, behind the
+  pre-auth per-IP rate limit like the other `.well-known` endpoints.
 - Public `GET /.well-known/oauth-protected-resource` (resource metadata);
   401 challenges carry `resource_metadata` pointing at it **when an
   authorization server is configured** — static-token deployments omit the
@@ -161,6 +171,8 @@ never answers a raw platform 500.
 | `RATE_LIMIT_MAX_BUCKETS` | 10000 | Cap for the in-memory bucket tables (sweep + oldest-first eviction) |
 | `TRUST_X_FORWARDED_FOR` | off | `1` = honor `X-Forwarded-For` for the client IP (only behind an own trusted reverse proxy; see [trust model](#security--hardening-highlights)) |
 | `MCP_PUBLIC_BASE_URL` | Host header | Public base URL for the `.well-known` metadata documents and `resource_metadata` |
+| `MCP_SERVER_CARD_NAME` | `scw-mcp/<name>` | SEP-2127 card name (reverse-DNS, e.g. `com.example/billing`) |
+| `MCP_SERVER_DESCRIPTION` | `MCP server <name>` | SEP-2127 card description (1-100 chars) |
 | `MCP_LOG_UNAUTH` | off | `1` = fingerprint unauthenticated requests in the function logs (method, path, User-Agent — never bodies or tokens) to identify auth auto-detection probes (issue #60) |
 | `MCP_AUTHORIZATION_SERVER` | — | External authorization server; changes the 401 challenge and makes the RFC 8414 document 404 |
 | `RATE_WINDOW_SECONDS` | 60 (constant) | Sliding window length; compile-time constant, not configurable via env |
@@ -196,8 +208,10 @@ never answers a raw platform 500.
 - **MCP spec posture** (issue #51): supported revisions `2025-11-25` and
   `2025-06-18`; the 2025-11-25 additions are optional capabilities that pass
   through untouched (tool/resource/prompt `icon`, `serverInfo.description`).
-  Static-token deployments deliberately serve no `authorization_servers`
-  entry and omit `resource_metadata` from the 401 challenge — the RFC 8414
+  The SEP-2127 server card is served publicly at the canonical and legacy
+  homes for pre-connection discovery. Static-token deployments deliberately
+  serve no `authorization_servers` entry and omit `resource_metadata` from
+  the 401 challenge — the RFC 8414
   document with empty grant types signals "static Bearer only" (issue #30,
   issue #60). The 2026-07-28 generation change is tracked in
   issue #51 (hold until consumer pull).

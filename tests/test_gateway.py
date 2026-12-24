@@ -6,7 +6,7 @@ import json
 
 
 from scw_mcp import SourceUnavailable, make_handle, mcp_handle
-from scw_mcp.gateway import DEFAULT_PROTOCOL_VERSION
+from scw_mcp.gateway import DEFAULT_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 
 TOKEN = "t" + "x" * 40
 TOOLS = [{"name": "ping_tool", "description": "d", "inputSchema": {"type": "object"}}]
@@ -1402,3 +1402,118 @@ def test_mcp_log_unauth_probe_fingerprint(monkeypatch, caplog):
         health_info={},
     )
     assert not [r for r in caplog.records if "unauth probe" in r.message]
+
+
+def _card_call(path, monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    return mcp_handle(
+        _event(
+            method="GET",
+            path=path,
+            auth=False,
+            extra_headers={"Host": "fn-123.functions.example.com"},
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info={"name": "billing-mcp", "version": "1.2.0"},
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+
+
+def test_server_card_served_publicly_at_all_homes(monkeypatch):
+    """SEP-2127: one generator, one body, several homes — the canonical
+    /server-card plus the legacy well-known paths platform probes still
+    fetch (Mistral connector setup hits /.well-known/mcp/server-card/,
+    issue #60)."""
+    monkeypatch.delenv("MCP_SERVER_CARD_NAME", raising=False)
+    monkeypatch.delenv("MCP_SERVER_DESCRIPTION", raising=False)
+    bodies = set()
+    for path in (
+        "/server-card",
+        "/.well-known/mcp/server-card",
+        "/.well-known/mcp/server-card/",
+        "/.well-known/mcp/server-card.json",
+    ):
+        r = _card_call(path, monkeypatch)
+        assert r["statusCode"] == 200, path
+        assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+        bodies.add(r["body"])
+    assert len(bodies) == 1  # identical body at every home
+
+
+def test_server_card_schema_shape(monkeypatch):
+    """Card validates against the SEP-2127 v1 schema contract: required
+    $schema/name/version/description, reverse-DNS name, description 1-100,
+    remotes with type/url/supportedProtocolVersions, no primitives."""
+    import re
+
+    r = _card_call("/server-card", monkeypatch)
+    card = json.loads(r["body"])
+    assert (
+        card["$schema"]
+        == "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
+    )
+    # reverse-DNS name pattern per schema: ^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$
+    assert re.fullmatch(r"[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+", card["name"])
+    assert card["name"] == "scw-mcp/billing-mcp"  # derived default
+    assert card["version"] == "1.2.0"
+    assert 1 <= len(card["description"]) <= 100
+    assert card["title"] == "billing-mcp"
+    assert card["remotes"][0]["type"] == "streamable-http"
+    assert card["remotes"][0]["url"] == "https://fn-123.functions.example.com"
+    assert card["remotes"][0]["supportedProtocolVersions"] == list(
+        SUPPORTED_PROTOCOL_VERSIONS
+    )
+    # identity-only: no primitives, no credentials
+    assert "tools" not in card and "resources" not in card
+    assert not any("token" in k.lower() for k in card)
+
+
+def test_server_card_env_overrides_and_sanitization(monkeypatch):
+    """MCP_SERVER_CARD_NAME / MCP_SERVER_DESCRIPTION override identity;
+    a hostile server name is sanitized into the reverse-DNS-safe charset."""
+    r = _card_call("/server-card", monkeypatch)
+    assert json.loads(r["body"])["name"] == "scw-mcp/billing-mcp"
+
+    monkeypatch.setenv("MCP_SERVER_CARD_NAME", "com.example/billing")
+    monkeypatch.setenv("MCP_SERVER_DESCRIPTION", "Scaleway billing over MCP")
+    r = _card_call("/server-card", monkeypatch)
+    card = json.loads(r["body"])
+    assert card["name"] == "com.example/billing"
+    assert card["description"] == "Scaleway billing over MCP"
+
+    monkeypatch.delenv("MCP_SERVER_CARD_NAME")
+    monkeypatch.delenv("MCP_SERVER_DESCRIPTION")
+    import re
+
+    r = mcp_handle(
+        _event(method="GET", path="/server-card", auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info={"name": "Billing MCP! v2", "version": "1.0"},
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    card = json.loads(r["body"])
+    assert card["name"] == "scw-mcp/Billing-MCP--v2"  # unsafe chars -> "-"
+    assert re.fullmatch(r"[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+", card["name"])
+
+
+def test_server_card_requires_get(monkeypatch):
+    """POST to the card home is JSON-RPC territory (401 challenge), not card."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    r = mcp_handle(
+        _event(body="{}", auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert r["statusCode"] == 401

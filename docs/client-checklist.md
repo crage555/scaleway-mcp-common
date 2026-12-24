@@ -19,6 +19,9 @@ and active with the current defaults (v2.0) once the function bundles
   empty `grant_types_supported`/`response_types_supported`,
   `token_endpoint_auth_methods_supported: ["none"]`); with
   `MCP_AUTHORIZATION_SERVER` configured → **404**
+- [ ] `GET /server-card` (and `/.well-known/mcp/server-card`, `/.well-known/mcp/server-card.json`)
+  → 200 with the SEP-2127 card: `$schema`, reverse-DNS `name`, `description`,
+  `version`, `remotes[0].supportedProtocolVersions` = the supported set (issue #60)
 - [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
   limit (only `/health` is exempt, issue #33): >120 requests within 60s from
   one IP → **429** with `Retry-After`
