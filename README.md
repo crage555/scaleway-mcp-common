@@ -134,11 +134,13 @@ never answers a raw platform 500.
   `remotes` (transport, base URL, supported protocol versions). No tools, no
   credentials — public by design per the SEP security posture, behind the
   pre-auth per-IP rate limit like the other `.well-known` endpoints.
-- Public `GET /.well-known/oauth-protected-resource` (resource metadata);
-  401 challenges carry `resource_metadata` pointing at it **when an
-  authorization server is configured** — static-token deployments omit the
-  discovery link (there is nothing to discover, and it can derail auth
-  auto-detection; issue #60)
+- `GET /.well-known/oauth-protected-resource` is served **only when an
+  authorization server is configured** (then 200 with `authorization_servers`
+  and `bearer_methods_supported`); static-token deployments answer **404** —
+  the MCP spec requires a PRM to list ≥ 1 authorization server, and one
+  without the field derails auth auto-detection into a doomed AS lookup
+  (issue #60). 401 challenges carry `resource_metadata` under the same
+  condition
 - `GET /.well-known/oauth-authorization-server` answers **404** — a
   static-token deployment has no authorization server, and a minimal
   "pseudo-AS" document makes platform authenticators enter the OAuth branch
@@ -178,7 +180,7 @@ never answers a raw platform 500.
 | `MCP_SERVER_CARD_NAME` | `scw-mcp/<name>` | SEP-2127 card name (reverse-DNS, e.g. `com.example/billing`) |
 | `MCP_SERVER_DESCRIPTION` | `MCP server <name>` | SEP-2127 card description (1-100 chars) |
 | `MCP_LOG_UNAUTH` | off | `1` = fingerprint unauthenticated requests in the function logs (method, path, User-Agent — never bodies or tokens) to identify auth auto-detection probes (issue #60) |
-| `MCP_AUTHORIZATION_SERVER` | — | External authorization server; adds `authorization_servers` to the protected-resource metadata and `resource_metadata` to the 401 challenge (the RFC 8414 path stays 404 — the referenced AS owns its own discovery) |
+| `MCP_AUTHORIZATION_SERVER` | — | External authorization server; turns on the whole OAuth discovery surface (PRM document, `authorization_servers`, `resource_metadata` in the 401 challenge). Without it every OAuth path answers 404 (issue #60); the referenced AS owns its own discovery documents |
 | `RATE_WINDOW_SECONDS` | 60 (constant) | Sliding window length; compile-time constant, not configurable via env |
 
 ## Security & hardening highlights
@@ -214,9 +216,10 @@ never answers a raw platform 500.
   through untouched (tool/resource/prompt `icon`, `serverInfo.description`).
   The SEP-2127 server card is served publicly at the canonical and legacy
   homes for pre-connection discovery. Static-token deployments deliberately
-  serve no `authorization_servers` entry, omit `resource_metadata` from the
-  401 challenge, and answer the RFC 8414 path with 404 — there is no AS, and
-  clients fall back to the static-Bearer classification (issue #60). The 2026-07-28 generation change is tracked in
+  serve no Protected Resource Metadata at all, omit `resource_metadata` from
+  the 401 challenge, and answer the RFC 8414 and OIDC discovery paths with 404
+  — no OAuth signal exists without a configured AS, and clients fall back to
+  the static-Bearer classification (issue #60). The 2026-07-28 generation change is tracked in
   issue #51 (hold until consumer pull).
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
   base64 request bodies, lazy blob loading with stale fallback for cold

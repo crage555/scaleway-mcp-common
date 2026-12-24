@@ -12,8 +12,10 @@ and active with the current defaults (v2.0) once the function bundles
 - [ ] Follow-up POST with header `MCP-Protocol-Version: 2025-11-25` (or
   `2025-06-18`) → 200; with a made-up version → **400** with JSON-RPC
   `-32020` and both supported versions in the message
-- [ ] `GET /.well-known/oauth-protected-resource` (no token) → 200, body has
-  `resource` (public base URL) and `bearer_methods_supported: ["header"]`
+- [ ] `GET /.well-known/oauth-protected-resource` (no token) → **404** in
+  static-token deployments (issue #60); with `MCP_AUTHORIZATION_SERVER`
+  configured → 200 with `resource`, `authorization_servers` and
+  `bearer_methods_supported: ["header"]`
 - [ ] `GET /.well-known/oauth-authorization-server` (no token) → **404**
   in every mode (issue #60): a static-token deployment has no AS — a
   pseudo-AS document here derails platform authenticators

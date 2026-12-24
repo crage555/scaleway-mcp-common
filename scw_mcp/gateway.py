@@ -24,7 +24,9 @@ Behavior:
   supported one (default 2025-11-25).
 - POST requests with an MCP-Protocol-Version header are checked: unsupported
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
-- RFC 9728: GET /.well-known/oauth-protected-resource is public (no token,
+- RFC 9728: GET /.well-known/oauth-protected-resource is served only with an
+  MCP_AUTHORIZATION_SERVER configured (404 otherwise — see the issue #60
+  note in mcp_handle); public (no token,
   behind the pre-auth per-IP rate limit) and serves the
   resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
   at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
@@ -629,10 +631,22 @@ def mcp_handle(
 
     # RFC 9728: protected resource metadata document, public (no token), but
     # served AFTER the pre-auth rate limit (deliberate policy: only /health
-    # is exempt; see issue #33).
+    # is exempt; see issue #33). Only served when an authorization server is
+    # configured (issue #60, final step): the MCP spec requires a PRM to list
+    # >= 1 authorization_servers — a static-token deployment has none, and a
+    # PRM without the field makes platform authenticators assume an
+    # undiscoverable AS and abort. With no AS the path answers 404, so the
+    # client stays on the 401-challenge path and classifies static Bearer.
     if method == "GET" and path.rstrip("/").endswith(
         "/.well-known/oauth-protected-resource"
     ):
+        if not env("MCP_AUTHORIZATION_SERVER", ""):
+            return jsonrpc_error(
+                None,
+                -32601,
+                "protected resource metadata not served here",
+                status=404,
+            )
         base = _public_base_url(event)
         if not base:
             return jsonrpc_error(
