@@ -9,7 +9,7 @@ Compared to the official MCP SDK (47-package dependency tree) and to reference
 servers (no auth, no limits), `scw_mcp` ships the complete production wrapper
 in ~1k lines of stdlib.
 
-Pin to the latest release tag (e.g. `v2.0`) or a 40-char commit SHA — see
+Pin to the latest release tag (e.g. `v2.1`) or a 40-char commit SHA — see
 [Deploying into a function zip](#deploying-into-a-function-zip).
 
 ## Contents
@@ -179,7 +179,6 @@ never answers a raw platform 500.
 | `MCP_PUBLIC_BASE_URL` | Host header | Public base URL for the `.well-known` metadata documents and `resource_metadata` |
 | `MCP_SERVER_CARD_NAME` | `scw-mcp/<name>` | SEP-2127 card name (reverse-DNS, e.g. `com.example/billing`) |
 | `MCP_SERVER_DESCRIPTION` | `MCP server <name>` | SEP-2127 card description (1-100 chars) |
-| `MCP_LOG_UNAUTH` | off | `1` = fingerprint unauthenticated requests in the function logs (method, path, User-Agent — never bodies or tokens) to identify auth auto-detection probes (issue #60) |
 | `MCP_AUTHORIZATION_SERVER` | — | External authorization server; turns on the whole OAuth discovery surface (PRM document, `authorization_servers`, `resource_metadata` in the 401 challenge). Without it every OAuth path answers 404 (issue #60); the referenced AS owns its own discovery documents |
 | `RATE_WINDOW_SECONDS` | 60 (constant) | Sliding window length; compile-time constant, not configurable via env |
 

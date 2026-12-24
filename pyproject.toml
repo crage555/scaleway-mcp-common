@@ -1,6 +1,6 @@
 [project]
 name = "scw-mcp"
-version = "2.0.0"
+version = "2.1.0"
 description = "Shared stdlib-only building blocks for MCP servers on Scaleway Serverless Functions (scw_mcp package)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
