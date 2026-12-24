@@ -14,11 +14,9 @@ and active with the current defaults (v2.0) once the function bundles
   `-32020` and both supported versions in the message
 - [ ] `GET /.well-known/oauth-protected-resource` (no token) → 200, body has
   `resource` (public base URL) and `bearer_methods_supported: ["header"]`
-- [ ] `GET /.well-known/oauth-authorization-server` (no token) → 200 with the
-  minimal "static Bearer only" document (`issuer`/`resource` = base URL,
-  empty `grant_types_supported`/`response_types_supported`,
-  `token_endpoint_auth_methods_supported: ["none"]`); with
-  `MCP_AUTHORIZATION_SERVER` configured → **404**
+- [ ] `GET /.well-known/oauth-authorization-server` (no token) → **404**
+  in every mode (issue #60): a static-token deployment has no AS — a
+  pseudo-AS document here derails platform authenticators
 - [ ] `GET /server-card` (and `/.well-known/mcp/server-card`, `/.well-known/mcp/server-card.json`)
   → 200 with the SEP-2127 card: `$schema`, reverse-DNS `name`, `description`,
   `version`, `remotes[0].supportedProtocolVersions` = the supported set (issue #60)

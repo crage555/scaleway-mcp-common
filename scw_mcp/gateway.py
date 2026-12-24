@@ -38,7 +38,10 @@ Behavior:
   endpoints. Name defaults to "scw-mcp/<server-info-name>" (the schema
   demands reverse-DNS); override with MCP_SERVER_CARD_NAME, description with
   MCP_SERVER_DESCRIPTION.
-- RFC 8414: GET /.well-known/oauth-authorization-server serves a minimal
+- RFC 8414: GET /.well-known/oauth-authorization-server answers 404 — a
+  static-token deployment has no authorization server, and a "minimal"
+  pseudo-AS document derails platform authenticators into a failed OAuth
+  flow (issue #60; supersedes the issue #30 minimal document).
   "static Bearer only" AS document for static-token deployments (404 when an
   external MCP_AUTHORIZATION_SERVER is configured); public, behind the
   pre-auth rate limit.
@@ -650,39 +653,21 @@ def mcp_handle(
 
     # RFC 8414: minimal authorization-server metadata, public (no token),
     # served after the pre-auth rate limit (issue #33).
-    # Only served for static-token deployments (no MCP_AUTHORIZATION_SERVER):
-    # RFC 9728 fallback clients may treat the resource server as its own AS and
-    # fetch this document — an empty grant/response list signals "static Bearer
-    # only" instead of a transport error (issue #30). With an external AS
-    # configured, 404 so clients use the referenced AS instead.
+    # RFC 8414: always 404 (issue #60, supersedes issue #30). A static-token
+    # deployment has no authorization server — a minimal "pseudo-AS" document
+    # here makes platform authenticators enter the OAuth branch and fail on
+    # the deliberately empty grant/token endpoints. A clean 404 lets them fall
+    # back to the static-Bearer classification; with an external AS configured
+    # the referenced AS owns its own discovery documents.
     if method == "GET" and path.rstrip("/").endswith(
         "/.well-known/oauth-authorization-server"
     ):
-        if env("MCP_AUTHORIZATION_SERVER", ""):
-            return jsonrpc_error(
-                None,
-                -32601,
-                "authorization server metadata not served here",
-                status=404,
-            )
-        base = _public_base_url(event)
-        if not base:
-            return jsonrpc_error(
-                None, -32601, "authorization server metadata unavailable", status=404
-            )
-        return {
-            "statusCode": 200,
-            "headers": json_headers(),
-            "body": json.dumps(
-                {
-                    "issuer": base,
-                    "resource": base,
-                    "grant_types_supported": [],
-                    "response_types_supported": [],
-                    "token_endpoint_auth_methods_supported": ["none"],
-                }
-            ),
-        }
+        return jsonrpc_error(
+            None,
+            -32601,
+            "authorization server metadata not served here",
+            status=404,
+        )
 
     # SEP-2127 MCP Server Card — public, behind the pre-auth rate limit like
     # the other .well-known endpoints. Canonical home /server-card plus the

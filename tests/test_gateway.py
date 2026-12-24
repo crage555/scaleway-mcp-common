@@ -1061,16 +1061,13 @@ def test_oauth_authorization_server_metadata_static_token(monkeypatch):
             health_info={},
         )
 
-    # static-token deployment: minimal RFC 8414 document, public
+    # RFC 8414: always 404 (issue #60) — a static-token deployment has no
+    # authorization server, and a pseudo-AS document derails platform
+    # authenticators into a failed OAuth flow
     r = call("/.well-known/oauth-authorization-server")
-    assert r["statusCode"] == 200
-    meta = json.loads(r["body"])
-    assert meta["issuer"] == "https://mcp.example.com"
-    assert meta["resource"] == "https://mcp.example.com"
-    assert meta["grant_types_supported"] == []
-    assert meta["token_endpoint_auth_methods_supported"] == ["none"]
+    assert r["statusCode"] == 404
     assert r["headers"]["X-Content-Type-Options"] == "nosniff"
-    # external AS configured -> 404 (clients use the referenced AS)
+    # external AS configured -> still 404 (the referenced AS owns discovery)
     monkeypatch.setenv("MCP_AUTHORIZATION_SERVER", "https://auth.example.com")
     r = call("/.well-known/oauth-authorization-server")
     assert r["statusCode"] == 404
