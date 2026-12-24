@@ -20,6 +20,9 @@ and active with the current defaults (v2.0) once the function bundles
 - [ ] `GET /server-card` (and `/.well-known/mcp/server-card`, `/.well-known/mcp/server-card.json`)
   → 200 with the SEP-2127 card: `$schema`, reverse-DNS `name`, `description`,
   `version`, `remotes[0].supportedProtocolVersions` = the supported set (issue #60)
+- [ ] Unknown `.well-known` discovery paths (e.g. `/.well-known/openid-configuration`,
+  which AS discovery per the MCP spec probes) answer **404**, never the 401
+  challenge — a 401 there aborts platform auth auto-detection (issue #60)
 - [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
   limit (only `/health` is exempt, issue #33): >120 requests within 60s from
   one IP → **429** with `Retry-After`
