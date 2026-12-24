@@ -143,6 +143,9 @@ never answers a raw platform 500.
   static-token deployment has no authorization server, and a minimal
   "pseudo-AS" document makes platform authenticators enter the OAuth branch
   and fail on it (issue #60; supersedes the issue #30 minimal document)
+- Unknown `.well-known` paths (e.g. `/.well-known/openid-configuration`,
+  probed by the AS discovery the MCP spec mandates) answer **404**, never the
+  401 challenge — "locked metadata" aborts auth auto-detection (issue #60)
 - Both sit behind the pre-auth per-IP rate limit; only `GET /health` is
   exempt (deliberate policy, issue #33)
 

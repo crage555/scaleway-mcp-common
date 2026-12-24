@@ -1514,3 +1514,51 @@ def test_server_card_requires_get(monkeypatch):
         health_info={},
     )
     assert r["statusCode"] == 401
+
+
+def test_unknown_well_known_gets_answer_404_not_401(monkeypatch):
+    """Issue #60: platform authenticators probe every AS-discovery variant
+    (e.g. /.well-known/openid-configuration per OpenID Connect Discovery);
+    an unknown .well-known GET must answer 404 — a 401 challenge there reads
+    as "metadata exists but locked" and aborts the auth auto-detection."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def call(path, method="GET"):
+        return mcp_handle(
+            _event(
+                method=method,
+                path=path,
+                auth=False,
+                extra_headers={"Host": "fn-123.functions.example.com"},
+            ),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    # the OIDC discovery path the MCP spec's AS discovery lists
+    r = call("/.well-known/openid-configuration")
+    assert r["statusCode"] == 404
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    # any other unknown well-known path
+    assert call("/.well-known/oauth-authorization-server/billing")["statusCode"] == 404
+    assert call("/.well-known/some-future-discovery")["statusCode"] == 404
+    # served discovery paths stay 200 (server card) / 404 (8414) as before
+    assert call("/server-card")["statusCode"] == 200
+    assert call("/.well-known/oauth-protected-resource")["statusCode"] == 200
+    assert call("/.well-known/oauth-authorization-server")["statusCode"] == 404
+    # POST to an unknown well-known path stays JSON-RPC territory (401 challenge)
+    r = mcp_handle(
+        _event(body="{}", auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert r["statusCode"] == 401

@@ -686,6 +686,20 @@ def mcp_handle(
                 "body": json.dumps(_server_card(server_info, event)),
             }
 
+    # Unknown .well-known discovery paths answer 404, not the 401 challenge
+    # (issue #60): platform authenticators probe every AS-discovery variant
+    # the MCP spec lists — e.g. /.well-known/openid-configuration (OpenID
+    # Connect Discovery 1.0) — and a 401 there reads as "metadata exists but
+    # is locked", aborting auth auto-detection. "Not found" lets the client
+    # conclude there is no AS and fall back to static Bearer.
+    if method == "GET" and "/.well-known/" in path:
+        return jsonrpc_error(
+            None,
+            -32601,
+            "unknown .well-known resource",
+            status=404,
+        )
+
     if token is not None and not check_auth(event, token):
         # RFC 9728 discovery link only when an AS is configured (issue #60):
         # with a static token there is nothing to discover, and the link can
