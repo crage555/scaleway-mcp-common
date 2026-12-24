@@ -29,6 +29,15 @@ Behavior:
   resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
   at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
   MCP_AUTHORIZATION_SERVER optional in the metadata).
+- MCP Server Card (SEP-2127, Final): GET /server-card serves the static
+  discovery card (identity + remotes + supportedProtocolVersions; no
+  primitives, no credentials); the legacy paths /.well-known/mcp/server-card
+  and /.well-known/mcp/server-card.json answer with the same body — platform
+  probes (e.g. Mistral connector setup) still fetch the legacy homes (issue
+  #60). Public, behind the pre-auth rate limit like the other .well-known
+  endpoints. Name defaults to "scw-mcp/<server-info-name>" (the schema
+  demands reverse-DNS); override with MCP_SERVER_CARD_NAME, description with
+  MCP_SERVER_DESCRIPTION.
 - RFC 8414: GET /.well-known/oauth-authorization-server serves a minimal
   "static Bearer only" AS document for static-token deployments (404 when an
   external MCP_AUTHORIZATION_SERVER is configured); public, behind the
@@ -168,6 +177,36 @@ def _health_response(health_info: dict, readiness: Callable[[], dict] | None) ->
         "headers": json_headers(),
         "body": json.dumps(body),
     }
+
+
+def _server_card(server_info: dict, event: dict) -> dict:
+    """SEP-2127 (Final) MCP Server Card: static identity + connection
+    metadata for pre-connection discovery. Identity-only by design — no
+    primitives, no credentials (schema: required $schema, name in
+    reverse-DNS form, description 1-100 chars, version). Platform connector
+    setups (e.g. Mistral Work) abort auth auto-detection when the card is
+    not publicly fetchable (issue #60)."""
+    raw_name = str(server_info.get("name") or "mcp")
+    safe = "".join(c if (c.isalnum() or c in "._-") else "-" for c in raw_name)
+    card_name = env("MCP_SERVER_CARD_NAME", "") or f"scw-mcp/{safe or 'mcp'}"
+    description = env("MCP_SERVER_DESCRIPTION", "") or f"MCP server {raw_name}"
+    card = {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": card_name,
+        "version": str(server_info.get("version") or "0.0.0"),
+        "description": description[:100],
+        "title": raw_name[:100],
+    }
+    base = _public_base_url(event)
+    if base:
+        card["remotes"] = [
+            {
+                "type": "streamable-http",
+                "url": base,
+                "supportedProtocolVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
+            }
+        ]
+    return card
 
 
 def _public_base_url(event: dict) -> str:
@@ -644,6 +683,23 @@ def mcp_handle(
                 }
             ),
         }
+
+    # SEP-2127 MCP Server Card — public, behind the pre-auth rate limit like
+    # the other .well-known endpoints. Canonical home /server-card plus the
+    # legacy well-known homes (one generator, one body, several homes):
+    # platform probes still fetch the legacy paths (issue #60).
+    if method == "GET":
+        p = path.rstrip("/")
+        if (
+            p == "/server-card"
+            or p.endswith("/.well-known/mcp/server-card")
+            or p.endswith("/.well-known/mcp/server-card.json")
+        ):
+            return {
+                "statusCode": 200,
+                "headers": json_headers(),
+                "body": json.dumps(_server_card(server_info, event)),
+            }
 
     if token is not None and not check_auth(event, token):
         # RFC 9728 discovery link only when an AS is configured (issue #60):
