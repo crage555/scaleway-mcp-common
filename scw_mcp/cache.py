@@ -1,5 +1,6 @@
-"""TTL cache, loading guard and blob source for lazily loaded data blobs
-(e.g. KEV/EPSS indexes) with stale fallback. stdlib only."""
+"""TTL cache, loading guard, blob source and source registry for lazily
+loaded data blobs (e.g. KEV/EPSS indexes) with stale fallback, plus the
+transient-failure exception base. stdlib only."""
 
 from __future__ import annotations
 
@@ -77,8 +78,19 @@ class LoadingGuard:
             return key in self._loading
 
 
-class SourceUnavailable(Exception):
-    pass
+class BackendUnavailable(RuntimeError):
+    """Transient backend failure — the scw_mcp gateway maps this class (and
+    subclasses) via `unavailable_exceptions=...` to HTTP 503 + Retry-After,
+    checked before tool_error_classes, so MCP clients back off instead of
+    treating the error as permanent (-32000 / HTTP 200). Permanent errors
+    (HTTP 4xx, auth errors, protocol-level errors) stay RuntimeError ->
+    -32000."""
+
+
+class SourceUnavailable(BackendUnavailable):
+    """Blob source not loaded (cold start / still loading / first fetch
+    failed). A BackendUnavailable: the gateway maps it to 503 + Retry-After
+    via unavailable_exceptions."""
 
 
 class BlobSource:
@@ -112,3 +124,38 @@ class BlobSource:
 
     def peek(self):
         return self.cache.get_any(self.key)
+
+
+# Source registry (issue #67): thin glue over the cache primitives above.
+# Consumers register their upstream blob sources once; the registry collects
+# the per-source exception classes for the handler's 503 mapping and builds
+# the /health sources map, so health shape and 503 wiring stay identical
+# across consumers.
+_REGISTRY: dict = {}
+
+
+def register_blob_source(
+    key, ttl_s, fetch_fn, parse_fn, label, exc, status_fn, blob_key=None
+):
+    """Create + register a BlobSource. `key` is the /health name, `blob_key`
+    the internal cache key (kept stable for tests)."""
+    if key in _REGISTRY:
+        raise ValueError(f"duplicate blob source {key!r}")
+    src = BlobSource(ttl_s, blob_key or key, fetch_fn, parse_fn, exc=exc)
+    _REGISTRY[key] = {"label": label, "exc": exc, "src": src, "status_fn": status_fn}
+    return src
+
+
+def unavailable_exceptions():
+    """All registered source exceptions, for the handler's 503 mapping."""
+    return tuple(r["exc"] for r in _REGISTRY.values())
+
+
+def health_sources():
+    """{key: status} for /health, built from the registry."""
+    return {key: r["status_fn"]() for key, r in _REGISTRY.items()}
+
+
+def _reset_registry():
+    """For tests only."""
+    _REGISTRY.clear()
