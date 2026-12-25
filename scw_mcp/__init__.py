@@ -21,7 +21,16 @@ from __future__ import annotations
 
 from .audit import audit_log, hash_args
 from .auth import MIN_TOKEN_LENGTH, check_auth, load_token, unauthorized
-from .cache import BlobSource, LoadingGuard, SourceUnavailable, TTLCache
+from .cache import (
+    BackendUnavailable,
+    BlobSource,
+    LoadingGuard,
+    SourceUnavailable,
+    TTLCache,
+    health_sources,
+    register_blob_source,
+    unavailable_exceptions,
+)
 from .gateway import (
     DEFAULT_PROTOCOL_VERSION,
     MAX_BODY_BYTES,
@@ -66,6 +75,7 @@ __all__ = [
     "RETRY_AFTER_S",
     "TLS_CONTEXT",
     "USER_AGENT",
+    "BackendUnavailable",
     "BlobSource",
     "LoadingGuard",
     "SameOriginRedirectHandler",
@@ -80,6 +90,7 @@ __all__ = [
     "fetch_urls",
     "get_with_retry",
     "hash_args",
+    "health_sources",
     "http_open",
     "json_headers",
     "jsonrpc_error",
@@ -90,7 +101,9 @@ __all__ = [
     "parse_limit",
     "preauth_rate_limit_hit",
     "rate_limit_hit",
+    "register_blob_source",
     "unauthorized",
+    "unavailable_exceptions",
     "validate_cap",
     "validate_limit_offset",
     "wrap_result",
