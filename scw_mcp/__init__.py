@@ -28,7 +28,9 @@ from .cache import (
     SourceUnavailable,
     TTLCache,
     health_sources,
+    cached_readiness,
     register_blob_source,
+    reset_readiness_cache,
     unavailable_exceptions,
 )
 from .gateway import (
@@ -82,6 +84,7 @@ __all__ = [
     "SourceUnavailable",
     "TTLCache",
     "audit_log",
+    "cached_readiness",
     "check_auth",
     "cors_preflight",
     "env",
@@ -102,6 +105,7 @@ __all__ = [
     "preauth_rate_limit_hit",
     "rate_limit_hit",
     "register_blob_source",
+    "reset_readiness_cache",
     "unauthorized",
     "unavailable_exceptions",
     "validate_cap",

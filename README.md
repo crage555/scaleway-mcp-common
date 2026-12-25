@@ -96,7 +96,7 @@ never answers a raw platform 500.
 | `scw_mcp.http` | hardened opener (TLS 1.2+, cert verification, same-origin redirects only), `http_open`, `fetch_urls`, `fetch_many`, `get_with_retry` (details below) |
 | `scw_mcp.validate` | `env`, `env_int`, `parse_limit`, `validate_limit_offset`, `validate_cap`, `wrap_result`, `jsonrpc_error`, `cors_preflight`, `normalize_cve` |
 | `scw_mcp.audit` | `audit_log`, `hash_args` — timestamp + request id + tool + ok/error + duration_ms + args SHA-256 fingerprint; never token or plaintext arguments |
-| `scw_mcp.cache` | `TTLCache`, `LoadingGuard`, `BlobSource`, `SourceUnavailable`, `BackendUnavailable`, source registry (`register_blob_source`, `unavailable_exceptions()`, `health_sources()`) — lazy blob loading with stale fallback, transient-failure base (503 + Retry-After via `unavailable_exceptions`), and a registry that keeps `/health` shape and 503 wiring identical across consumers |
+| `scw_mcp.cache` | `TTLCache`, `LoadingGuard`, `BlobSource`, `SourceUnavailable`, `BackendUnavailable`, source registry (`register_blob_source`, `unavailable_exceptions()`, `health_sources()`) — lazy blob loading with stale fallback, transient-failure base (503 + Retry-After via `unavailable_exceptions`), a registry that keeps `/health` shape and 503 wiring identical across consumers, and `cached_readiness` (TTL-cached, fail-safe readiness probing) |
 
 ## Gateway features in detail
 
