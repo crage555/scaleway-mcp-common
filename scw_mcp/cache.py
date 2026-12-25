@@ -4,6 +4,7 @@ transient-failure exception base. stdlib only."""
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -159,3 +160,50 @@ def health_sources():
 def _reset_registry():
     """For tests only."""
     _REGISTRY.clear()
+
+
+# Readiness probing with a TTL cache (issue #67, part 3, from the hub's
+# mcp_common/readiness.py): a health probe never triggers a real backend
+# action more than 1x/TTL, probe failures degrade to {"ready": False} and
+# never raise into /health, and only ready + bool fields (plus an optional
+# short error_kind label) are returned — no strings/hosts/paths leak via the
+# public /health.
+_readiness_cache: dict = {}
+_readiness_lock = threading.Lock()
+_rlog = logging.getLogger(__name__)
+
+
+def cached_readiness(key, probe, ttl_s=None, default_ttl_s=30):
+    """Run probe with a TTL cache; result = {"ready": bool, ...}.
+
+    Cache reads/writes are lock-guarded (issue #49 lesson: check-then-act on
+    shared state); the lock is NOT held while the probe runs, so a slow
+    backend cannot block other keys — concurrent first calls may duplicate
+    one probe, which is harmless for a health check."""
+    if ttl_s is None:
+        ttl_s = default_ttl_s
+    now = time.monotonic()
+    with _readiness_lock:
+        ent = _readiness_cache.get(key)
+    if ent is not None and ent[0] > now:
+        return ent[1]
+    try:
+        result = dict(probe() or {})
+    except Exception as e:
+        _rlog.warning("readiness probe %s failed: %s", key, type(e).__name__)
+        result = {"ready": False}
+    clean = {"ready": bool(result.get("ready", True))}
+    for k, v in result.items():
+        if k != "ready" and isinstance(v, bool):
+            clean[k] = v
+    if isinstance(result.get("error_kind"), str):
+        clean["error_kind"] = result["error_kind"]
+    with _readiness_lock:
+        _readiness_cache[key] = (now + max(1, ttl_s), clean)
+    return clean
+
+
+def reset_readiness_cache():
+    """For tests only."""
+    with _readiness_lock:
+        _readiness_cache.clear()
