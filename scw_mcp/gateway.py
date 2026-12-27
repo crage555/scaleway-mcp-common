@@ -26,11 +26,11 @@ Behavior:
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
 - RFC 9728: GET /.well-known/oauth-protected-resource is served only with an
   MCP_AUTHORIZATION_SERVER configured (404 otherwise — see the issue #60
-  note in mcp_handle); public (no token,
-  behind the pre-auth per-IP rate limit) and serves the
-  resource metadata; 401 WWW-Authenticate carries resource_metadata pointing
-  at it (base URL from MCP_PUBLIC_BASE_URL or the Host header;
-  MCP_AUTHORIZATION_SERVER optional in the metadata).
+  note in mcp_handle); public (no token, behind the pre-auth per-IP rate
+  limit) and serves the resource metadata (base URL from
+  MCP_PUBLIC_BASE_URL or the Host header). The 401 WWW-Authenticate
+  challenge carries resource_metadata only under the same condition —
+  static-token deployments ship a plain Bearer challenge (issue #60).
 - MCP Server Card (SEP-2127, Final): GET /server-card serves the static
   discovery card (identity + remotes + supportedProtocolVersions; no
   primitives, no credentials); the legacy paths /.well-known/mcp/server-card
@@ -40,13 +40,12 @@ Behavior:
   endpoints. Name defaults to "scw-mcp/<server-info-name>" (the schema
   demands reverse-DNS); override with MCP_SERVER_CARD_NAME, description with
   MCP_SERVER_DESCRIPTION.
-- RFC 8414: GET /.well-known/oauth-authorization-server answers 404 — a
-  static-token deployment has no authorization server, and a "minimal"
-  pseudo-AS document derails platform authenticators into a failed OAuth
-  flow (issue #60; supersedes the issue #30 minimal document).
-  "static Bearer only" AS document for static-token deployments (404 when an
-  external MCP_AUTHORIZATION_SERVER is configured); public, behind the
-  pre-auth rate limit.
+- RFC 8414: GET /.well-known/oauth-authorization-server answers 404 in every
+  mode — a static-token deployment has no authorization server, and a
+  "minimal" pseudo-AS document derails platform authenticators into a failed
+  OAuth flow (issue #60; supersedes the issue #30 minimal document). With an
+  external MCP_AUTHORIZATION_SERVER the referenced AS owns its own discovery
+  documents.
 - Only /health is deliberately exempt from the pre-auth rate limit (issue #33).
 """
 
