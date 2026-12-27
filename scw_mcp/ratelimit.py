@@ -49,12 +49,14 @@ def _sweep(buckets: dict[str, deque], now: float, max_buckets: int) -> None:
 def _window_hit(buckets: dict[str, deque], key: str, limit: int) -> bool:
     """True if the limit is reached (reject the request with 429)."""
     now = time.time()
-    max_buckets = env_int("RATE_LIMIT_MAX_BUCKETS", DEFAULT_MAX_BUCKETS)
-    if max_buckets < 1:
-        max_buckets = 1
     with _RATE_LOCK:
         bucket = buckets.get(key)
         if bucket is None:
+            # the bucket cap is only needed when a NEW key arrives — read
+            # it there, not on every request (hot-path micro-optimization)
+            max_buckets = env_int("RATE_LIMIT_MAX_BUCKETS", DEFAULT_MAX_BUCKETS)
+            if max_buckets < 1:
+                max_buckets = 1
             _sweep(buckets, now, max_buckets)
             bucket = buckets[key] = deque()
         while bucket and now - bucket[0] >= RATE_WINDOW_SECONDS:
