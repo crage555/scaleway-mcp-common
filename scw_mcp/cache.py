@@ -162,7 +162,7 @@ def _reset_registry():
     _REGISTRY.clear()
 
 
-# Readiness probing with a TTL cache (issue #67, part 3, from the hub's
+# Readiness probing with a TTL cache (issue #67, part 3, from a consumer's
 # mcp_common/readiness.py): a health probe never triggers a real backend
 # action more than 1x/TTL, probe failures degrade to {"ready": False} and
 # never raise into /health, and only ready + bool fields (plus an optional

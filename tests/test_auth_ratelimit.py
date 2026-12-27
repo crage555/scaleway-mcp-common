@@ -28,7 +28,7 @@ def test_check_auth_timing_safe_ok_and_fail():
     assert check_auth(_event(f"Bearer {'x' * 41}"), TOKEN) is False
     assert check_auth(_event("Basic abc"), TOKEN) is False
     assert check_auth(_event(), TOKEN) is False
-    # fail-closed: kein Token konfiguriert -> ablehnen
+    # fail-closed: no token configured -> reject
     assert check_auth(_event(f"Bearer {TOKEN}"), "") is False
 
 
@@ -61,8 +61,8 @@ def test_rate_limit_hit_window_and_disable(monkeypatch):
     monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
     assert rate_limit_hit(TOKEN) is False
     assert rate_limit_hit(TOKEN) is False
-    assert rate_limit_hit(TOKEN) is True  # Limit erreicht
-    assert rate_limit_hit("other-" + TOKEN) is False  # eigener Bucket pro Token
+    assert rate_limit_hit(TOKEN) is True  # limit reached
+    assert rate_limit_hit("other-" + TOKEN) is False  # own bucket per token
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     assert rate_limit_hit(TOKEN) is False  # disabled
 
@@ -72,8 +72,8 @@ def test_preauth_rate_limit_hit_window_and_disable(monkeypatch):
     monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
     assert preauth_rate_limit_hit("1.2.3.4") is False
     assert preauth_rate_limit_hit("1.2.3.4") is False
-    assert preauth_rate_limit_hit("1.2.3.4") is True  # Limit erreicht
-    assert preauth_rate_limit_hit("5.6.7.8") is False  # eigene IP = eigener Bucket
+    assert preauth_rate_limit_hit("1.2.3.4") is True  # limit reached
+    assert preauth_rate_limit_hit("5.6.7.8") is False  # own IP = own bucket
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     assert preauth_rate_limit_hit("1.2.3.4") is False  # disabled
 

@@ -100,7 +100,7 @@ def test_auth_fail_closed_and_public_token_none():
     # token="" -> fail-closed 401
     resp = _call("{}", token="")
     assert resp["statusCode"] == 401
-    # token=None -> public (kein Auth noetig)
+    # token=None -> public (no auth needed)
     resp = mcp_handle(
         _event(body="{}", auth=False),
         None,
@@ -110,7 +110,7 @@ def test_auth_fail_closed_and_public_token_none():
         call_tool=lambda *a: None,
         health_info={},
     )
-    assert resp["statusCode"] in (200, 400, 500)  # kein 401
+    assert resp["statusCode"] in (200, 400, 500)  # no 401
     body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
     resp = mcp_handle(
         _event(body=json.dumps(body), auth=False),
@@ -328,7 +328,7 @@ def test_tool_error_classes_map_to_32000_runtime_passthrough():
         )
     )
     assert res["error"]["code"] == -32000
-    assert "internal-host" not in res["error"]["message"]  # SAS-10: keine Details
+    assert "internal-host" not in res["error"]["message"]  # SAS-10: no details
 
 
 def test_unavailable_exceptions_map_to_503_retry_after():
@@ -370,7 +370,7 @@ def test_value_error_as_result_vs_500():
             "params": {"name": "ping_tool"},
         }
     )
-    # default: ValueError ist undeklariert -> generisches 500
+    # default: ValueError is undeclared -> generic 500
     resp = mcp_handle(
         _event(body=body),
         None,
@@ -382,7 +382,7 @@ def test_value_error_as_result_vs_500():
     )
     assert resp["statusCode"] == 500
     assert "bad input" not in resp["body"]
-    # value_error_as_result=True -> isError-Result mit Meldung
+    # value_error_as_result=True -> isError result with message
     resp = mcp_handle(
         _event(body=body),
         None,
@@ -442,7 +442,7 @@ def test_resources_list_read_templates():
         _call(body, list_resource_templates=lambda: [{"uriTemplate": "x://{id}"}])
     )
     assert res["result"]["resourceTemplates"] == [{"uriTemplate": "x://{id}"}]
-    # unbekannte Resource -> -32601; fehlende uri -> -32602
+    # unknown resource -> -32601; missing uri -> -32602
     body = json.dumps(
         {
             "jsonrpc": "2.0",
@@ -1119,7 +1119,7 @@ def test_make_handle_factory_wires_everything():
 
 
 def test_deeply_nested_json_is_400_not_500():
-    # RecursionError beim Parsen ist ein Client-Fehler (400), kein 500
+    # RecursionError while parsing is a client error (400), not a 500
     resp = _call("[" * 20000 + "]" * 20000)
     assert resp["statusCode"] == 400
     assert json.loads(resp["body"])["error"]["code"] == -32700
