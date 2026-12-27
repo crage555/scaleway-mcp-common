@@ -74,3 +74,41 @@ def test_audit_log_error_field_truncated():
         _log.removeHandler(cap)
     assert "error=" + "x" * 120 in cap.messages[0]
     assert "x" * 121 not in cap.messages[0]
+
+
+def test_audit_log_forging_resistance():
+    """Security review follow-up: CR/LF in client-controlled fields (tool
+    label via a resources/read uri, backend error messages) must not forge
+    additional log lines — one crafted call produced three fake lines in
+    the proof of concept (a forged AUDIT line and a forged gateway line)."""
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log(
+            "resources/read evil\nAUDIT 2026-01-01 tool=ok ok=True id=999 forged",
+            True,
+            error="backend ok\nINFO:scw_mcp.gateway:readiness probe fake failed",
+        )
+    finally:
+        _log.removeHandler(cap)
+    # exactly one log record, and it stays one line
+    assert len(cap.messages) == 1
+    msg = cap.messages[0]
+    assert "\n" not in msg and "\r" not in msg
+    # the forged content survives as escaped literal text (forensics intact)
+    assert "\\nAUDIT 2026-01-01" in msg
+    assert "\\nINFO:scw_mcp.gateway:" in msg
+
+
+def test_audit_log_escapes_control_characters():
+    """Other C0 controls and DEL are hex-escaped too — no terminal/log-viewer
+    tricks, single line guaranteed."""
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log("t\x00\x07x", True, error="e\x1b[31m\x7f")
+    finally:
+        _log.removeHandler(cap)
+    msg = cap.messages[0]
+    assert "\\x00" in msg and "\\x07" in msg and "\\x1b" in msg and "\\x7f" in msg
+    assert "\x00" not in msg and "\x1b" not in msg and "\x7f" not in msg
