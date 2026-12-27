@@ -14,7 +14,8 @@ import logging
 # carries its own stream handler at INFO with propagate=False: exactly one
 # AUDIT line per call regardless of host configuration, and none of the
 # duplicates a root-level INFO handler would produce on configured hosts
-# (scaleway-observability-mcp, billing-mcp). Trade-off: hosts cannot reroute
+# (e.g. consumers that call logging.basicConfig in their handler). Trade-off:
+# hosts cannot reroute
 # AUDIT records through their own root handlers anymore — attach a handler to
 # this logger directly if that is ever needed.
 _log = logging.getLogger(__name__)
