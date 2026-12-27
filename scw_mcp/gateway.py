@@ -548,6 +548,28 @@ def _http_wrap(result_data: dict) -> dict:
     }
 
 
+def _rate_limited(limit: int, scope: str) -> dict:
+    """429 response, one shape for both sliding windows (pre-auth per client
+    IP, per token after auth): Retry-After header plus the machine-readable
+    error.data.retry_after; the message names the limit and its scope."""
+    return {
+        "statusCode": 429,
+        "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
+        "body": json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {
+                    "code": -32000,
+                    "message": f"Rate limit reached (max {limit} requests/"
+                    f"{RATE_WINDOW_SECONDS}s {scope}) - please retry later.",
+                    "data": {"retry_after": RATE_WINDOW_SECONDS},
+                },
+            }
+        ),
+    }
+
+
 def mcp_handle(
     event: dict,
     context: object,
@@ -602,22 +624,7 @@ def mcp_handle(
         limit = env_int(
             "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
         )
-        return {
-            "statusCode": 429,
-            "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
-            "body": json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {
-                        "code": -32000,
-                        "message": f"Rate limit reached (max {limit} requests/"
-                        f"{RATE_WINDOW_SECONDS}s per IP, pre-auth) - please retry later.",
-                        "data": {"retry_after": RATE_WINDOW_SECONDS},
-                    },
-                }
-            ),
-        }
+        return _rate_limited(limit, "per IP, pre-auth")
 
     # RFC 9728: protected resource metadata document, public (no token), but
     # served AFTER the pre-auth rate limit (deliberate policy: only /health
@@ -717,22 +724,7 @@ def mcp_handle(
 
     if token is not None and not _skip_rate_limits and rate_limit_hit(token):
         limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
-        return {
-            "statusCode": 429,
-            "headers": json_headers({"Retry-After": str(RATE_WINDOW_SECONDS)}),
-            "body": json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {
-                        "code": -32000,
-                        "message": f"Rate limit reached (max {limit} requests/"
-                        f"{RATE_WINDOW_SECONDS}s per token) - please retry later.",
-                        "data": {"retry_after": RATE_WINDOW_SECONDS},
-                    },
-                }
-            ),
-        }
+        return _rate_limited(limit, "per token")
 
     if method == "POST":
         # MCP spec 2025-06-18: clients SHOULD send MCP-Protocol-Version on
