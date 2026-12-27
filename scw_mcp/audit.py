@@ -6,6 +6,7 @@ import datetime as _dt
 import hashlib
 import json
 import logging
+import re
 
 # Issue #73: INFO records were silently dropped whenever the host function
 # configures no logging — the root logger defaults to WARNING and its
@@ -32,6 +33,20 @@ def hash_args(args) -> str:
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")  # C0 controls + DEL
+
+
+def _sanitize_log_field(value: str) -> str:
+    """Single-line guarantee for the audit log (security review follow-up):
+    CR/LF in client-controlled fields (e.g. a resources/read uri reaching
+    the tool label, backend error messages) could forge additional AUDIT or
+    gateway log lines in Cockpit — one crafted call produced three fake
+    lines in the proof of concept. Control characters are escaped literally,
+    preserving the forensic content while keeping one record one line."""
+    value = value.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    return _CTRL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", value)
+
+
 def audit_log(
     tool_name: str,
     ok: bool,
@@ -44,7 +59,7 @@ def audit_log(
     ok/error, duration, argument fingerprint. Never the token (not even a
     fingerprint) and never the arguments (only their hash) — Cockpit logs must
     not contain credential traces, not even derived ones (PR #123 decision)."""
-    fields = [f"tool={tool_name}", f"ok={ok}"]
+    fields = [f"tool={_sanitize_log_field(str(tool_name))}", f"ok={ok}"]
     if request_id is not None:
         fields.append(f"id={request_id}")
     if duration_ms is not None:
@@ -52,7 +67,7 @@ def audit_log(
     if args_hash:
         fields.append(f"args_sha256={args_hash}")
     if error:
-        fields.append(f"error={error[:120]}")
+        fields.append(f"error={_sanitize_log_field(error)[:120]}")
     _log.info(
         "AUDIT %s %s",
         _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
