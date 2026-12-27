@@ -7,7 +7,21 @@ import hashlib
 import json
 import logging
 
+# Issue #73: INFO records were silently dropped whenever the host function
+# configures no logging — the root logger defaults to WARNING and its
+# lastResort handler only emits WARNING+, so hosts without an explicit
+# logging.basicConfig(level=INFO) saw zero AUDIT lines. The audit logger now
+# carries its own stream handler at INFO with propagate=False: exactly one
+# AUDIT line per call regardless of host configuration, and none of the
+# duplicates a root-level INFO handler would produce on configured hosts
+# (scaleway-observability-mcp, billing-mcp). Trade-off: hosts cannot reroute
+# AUDIT records through their own root handlers anymore — attach a handler to
+# this logger directly if that is ever needed.
 _log = logging.getLogger(__name__)
+_log.setLevel(logging.INFO)
+_audit_handler = logging.StreamHandler()
+_log.addHandler(_audit_handler)
+_log.propagate = False
 
 
 def hash_args(args) -> str:
