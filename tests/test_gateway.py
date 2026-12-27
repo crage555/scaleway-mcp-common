@@ -654,19 +654,29 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
 
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
-    caplog.set_level(logging.INFO)
-    body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 42,
-            "method": "tools/call",
-            "params": {"name": "ping_tool", "arguments": {"q": "secret-value"}},
-        }
-    )
-    _call(body)
-    records = [
-        r.getMessage() for r in caplog.records if r.getMessage().startswith("AUDIT")
-    ]
+    # The audit logger does not propagate (issue #73 fix), so caplog must
+    # listen on the audit logger itself, not on the root logger.
+    caplog.set_level(logging.INFO, logger="scw_mcp.audit")
+    caplog.handler.setLevel(logging.INFO)
+    audit_logger = logging.getLogger("scw_mcp.audit")
+    audit_logger.addHandler(caplog.handler)
+    try:
+        body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 42,
+                "method": "tools/call",
+                "params": {"name": "ping_tool", "arguments": {"q": "secret-value"}},
+            }
+        )
+        _call(body)
+        records = [
+            r.getMessage() for r in caplog.records if r.getMessage().startswith("AUDIT")
+        ]
+    finally:
+        # caplog.handler is shared across tests — never leak it onto the
+        # audit logger, or later tests see this capture as "propagated"
+        audit_logger.removeHandler(caplog.handler)
     assert records
     msg = records[0]
     assert "id=42" in msg
