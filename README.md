@@ -42,7 +42,8 @@ handle = make_handle(
 
 That is the whole function handler: JSON-RPC over HTTP POST, Bearer auth,
 per-IP and per-token rate limits, batch support, pagination, structured tool
-output, RFC 8414/9728 discovery — all active out of the box.
+output, SEP-2127 server card discovery — all active out of the box (OAuth
+discovery additionally with a configured authorization server).
 
 - `token=None` → public deployment; `token=""` → fail-closed 401 (e.g. while
   the secret is missing); token set → timing-safe Bearer.
@@ -116,8 +117,9 @@ never answers a raw platform 500.
 
 **Auth & rate limits**
 - Optional auth: `token=None` → public, `token=""` → fail-closed 401 with
-  `WWW-Authenticate` (incl. `resource_metadata`), token set → timing-safe
-  Bearer + per-token rate limit
+  `WWW-Authenticate` (plus `resource_metadata` only when an authorization
+  server is configured), token set → timing-safe Bearer + per-token rate
+  limit
 - Pre-auth per-IP rate limit *before* auth (401-flood protection); both limits
   count once per HTTP request, not per batch item
 - 429 always carries HTTP `Retry-After` **and** machine-readable
@@ -156,8 +158,8 @@ never answers a raw platform 500.
   error classes → readable -32000 (RuntimeError passed through, others
   reduced to the class name); `ValueError` optionally as `isError` tool
   result (`value_error_as_result=True`)
-- Malformed / deeply nested JSON → 400; oversized payloads → 413 (aligned
-  with Scaleway's 6 MiB function limit); unavailable backends
+- Malformed / deeply nested JSON → 400; oversized payloads → 413 (rejected
+  at ~5.5 MB, ahead of Scaleway's 6 MiB function limit); unavailable backends
   (`unavailable_exceptions`) → 503 + `Retry-After`; non GET/POST/OPTIONS →
   explicit 405 + `Allow`
 
@@ -176,7 +178,7 @@ never answers a raw platform 500.
 | `PREAUTH_RATE_LIMIT_PER_MINUTE` | 120 | Per-client-IP sliding window (before auth); `0` disables |
 | `RATE_LIMIT_MAX_BUCKETS` | 10000 | Cap for the in-memory bucket tables (sweep + oldest-first eviction) |
 | `TRUST_X_FORWARDED_FOR` | off | `1` = honor `X-Forwarded-For` for the client IP (only behind an own trusted reverse proxy; see [trust model](#security--hardening-highlights)) |
-| `MCP_PUBLIC_BASE_URL` | Host header | Public base URL for the `.well-known` metadata documents and `resource_metadata` |
+| `MCP_PUBLIC_BASE_URL` | Host header | Public base URL for the SEP-2127 server card `remotes` and — with a configured AS — the OAuth metadata documents and `resource_metadata` |
 | `MCP_SERVER_CARD_NAME` | `scw-mcp/<name>` | SEP-2127 card name (reverse-DNS, e.g. `com.example/billing`) |
 | `MCP_SERVER_DESCRIPTION` | `MCP server <name>` | SEP-2127 card description (1-100 chars) |
 | `MCP_AUTHORIZATION_SERVER` | — | External authorization server; turns on the whole OAuth discovery surface (PRM document, `authorization_servers`, `resource_metadata` in the 401 challenge). Without it every OAuth path answers 404 (issue #60); the referenced AS owns its own discovery documents |
@@ -223,7 +225,9 @@ never answers a raw platform 500.
 - **Serverless-fit**: public `GET /health` for monitoring without a token,
   base64 request bodies, lazy blob loading with stale fallback for cold
   starts, batch support, structured tool output, protocolVersion
-  negotiation, opt-in `nextCursor` pagination, RFC 8414/9728 discovery.
+  negotiation, opt-in `nextCursor` pagination, SEP-2127 server card
+  discovery (OAuth discovery documents only with a configured authorization
+  server).
 
 ## Deploying into a function zip
 
@@ -245,8 +249,8 @@ bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
 
 [docs/client-checklist.md](docs/client-checklist.md) — probe checklist to verify
 that a deployed function using `scw_mcp` actually exercises all features
-(auth challenge + RFC 9728, health/readiness, rate limits, batch cap, 405/413/400,
-nosniff, prompts, logging/setLevel, audit).
+(auth challenge, server card + discovery 404s, health/readiness, rate
+limits, batch cap, 405/413/400, nosniff, prompts, logging/setLevel, audit).
 
 ## Development
 

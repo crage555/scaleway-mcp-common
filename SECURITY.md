@@ -38,10 +38,14 @@ caching. Security-relevant properties:
   duration and a truncated SHA-256 fingerprint of the arguments — never
   tokens and never arguments in plaintext.
 - **CORS**: `Access-Control-Allow-Origin` is never set (not even `*`).
-- **RFC 9728 discovery**: `GET /.well-known/oauth-protected-resource` is
-  public (like `/health`) and serves only static metadata (resource URL,
-  bearer methods, optional authorization server) — no secrets. The 401
-  `WWW-Authenticate` challenge carries `resource_metadata` pointing at it.
+- **Discovery metadata**: the SEP-2127 server card (`GET /server-card` and
+  the legacy `.well-known/mcp/server-card*` homes) is public and serves only
+  static identity metadata — no tools, no credentials. The RFC 9728
+  protected-resource document is served only when an authorization server is
+  configured (404 otherwise), and the 401 `WWW-Authenticate` challenge
+  carries `resource_metadata` under the same condition — without a
+  configured AS no OAuth signal exists at all (issue #60). All other
+  `.well-known` paths answer 404, never the 401 challenge.
 - **Protocol version enforcement**: `initialize` negotiates `protocolVersion`
   against `SUPPORTED_PROTOCOL_VERSIONS` (no blind echo), and POST requests
   with an unsupported `MCP-Protocol-Version` header get 400 / -32020.
@@ -50,4 +54,4 @@ caching. Security-relevant properties:
 
 ## Supported versions
 
-Only the latest release tag (v1.x) receives security fixes.
+Only the latest release tag (v2.x) receives security fixes.

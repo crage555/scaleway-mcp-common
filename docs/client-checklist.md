@@ -114,6 +114,8 @@ Optional env knobs: `PREAUTH_RATE_LIMIT_PER_MINUTE` (default 120, 0=off),
 (default 10k, caps the in-memory bucket tables), `TRUST_X_FORWARDED_FOR`
 (off by default; `1` only behind an own trusted reverse proxy — the
 pre-auth limit otherwise keys on the Scaleway-overwritten `X-Real-IP`),
-`MCP_PUBLIC_BASE_URL` (RFC 9728 resource URL if the Host header is not the
-public URL), `MCP_AUTHORIZATION_SERVER` (optional, appears in the metadata
-document). See the README configuration table for the full reference.
+`MCP_PUBLIC_BASE_URL` (public base URL for the server card's `remotes` and,
+with a configured AS, the OAuth metadata documents — set it when the Host
+header is not the public URL), `MCP_AUTHORIZATION_SERVER` (optional; turns
+on the whole OAuth discovery surface: PRM document, `authorization_servers`,
+`resource_metadata` in the 401 challenge). See the README configuration table for the full reference.
