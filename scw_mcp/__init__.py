@@ -11,7 +11,9 @@ Module layout:
 - http_client: TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls,
              fetch_many (keep-alive session, one handshake for N requests),
              get_with_retry (bounded retry for idempotent GETs),
-             install_hardened_opener (explicit global opt-in)
+             install_hardened_opener (explicit global opt-in),
+             request (generic request core with pluggable retry policies,
+             issue #97) + retry_after_pacing / idempotent_retry policies
 - validate:  env/env_int/parse_limit/validate_limit_offset/validate_cap/
              wrap_result/jsonrpc_error/cors_preflight/normalize_cve
 - audit:     audit_log (no token reference)
@@ -44,14 +46,19 @@ from .gateway import (
 )
 from .http_client import (
     OPENER,
+    RETRYABLE_STATUSES,
     TLS_CONTEXT,
     USER_AGENT,
+    RetryDecision,
     SameOriginRedirectHandler,
     fetch_many,
     fetch_urls,
     get_with_retry,
     http_open,
+    idempotent_retry,
     install_hardened_opener,
+    request,
+    retry_after_pacing,
 )
 from .ratelimit import (
     RATE_WINDOW_SECONDS,
@@ -77,6 +84,7 @@ __all__ = [
     "MIN_TOKEN_LENGTH",
     "OPENER",
     "RATE_WINDOW_SECONDS",
+    "RETRYABLE_STATUSES",
     "RETRY_AFTER_S",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "TLS_CONTEXT",
@@ -84,6 +92,7 @@ __all__ = [
     "BackendUnavailable",
     "BlobSource",
     "LoadingGuard",
+    "RetryDecision",
     "SameOriginRedirectHandler",
     "SourceUnavailable",
     "TTLCache",
@@ -99,6 +108,7 @@ __all__ = [
     "hash_args",
     "health_sources",
     "http_open",
+    "idempotent_retry",
     "install_hardened_opener",
     "json_headers",
     "jsonrpc_error",
@@ -110,7 +120,9 @@ __all__ = [
     "preauth_rate_limit_hit",
     "rate_limit_hit",
     "register_blob_source",
+    "request",
     "reset_readiness_cache",
+    "retry_after_pacing",
     "unauthorized",
     "unavailable_exceptions",
     "validate_cap",
