@@ -223,7 +223,9 @@ never answers a raw platform 500.
   rejected at the `http_open` choke point. The hardened opener is used
   **explicitly** by the helpers; importing the package no longer installs
   it globally — code calling `urllib.request.urlopen()` directly gets the
-  stdlib default opener (see [Migration notes](#migration-notes)).
+  stdlib default opener unless the consumer opts in with
+  `install_hardened_opener()` (see
+  [Migration notes](#migration-notes)).
   Multi-request flows get a keep-alive session (`fetch_many`, issue #35: one
   TCP+TLS handshake for N sequential GETs with stale-connection retry) and
   bounded retry for idempotent GETs (`get_with_retry`, issue #41: only
@@ -270,8 +272,10 @@ Consumer-visible behavior changes of the review-round-2 hardening:
   process-wide; it now uses it explicitly in `http_open`/`fetch_urls`/
   `fetch_many`/`get_with_retry`. Code calling `urllib.request.urlopen()`
   directly gets the stdlib default opener (cert verification stays on, but
-  no TLS-1.2 floor and no redirect protection). Use the helpers — or wire
-  the hardened opener in explicitly with `scw_mcp.OPENER.open(...)`.
+  no TLS-1.2 floor and no redirect protection). Use the helpers — or restore
+  the global hardened behavior with one explicit call:
+  `scw_mcp.install_hardened_opener()` (no import-time side effect, opt-in in
+  the consumer handler).
 - **`parse_limit` raises `ValueError`** on invalid input (was `RuntimeError`),
   matching `validate_limit_offset`/`validate_cap`. `except ValueError` now
   covers all three.
