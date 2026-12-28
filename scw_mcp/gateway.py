@@ -2,7 +2,8 @@
 Serverless Functions: mcp_handle()/make_handle(). stdlib only.
 
 Behavior:
-- OPTIONS -> CORS preflight (never ACAO '*'), payload limit 413, pre-auth
+- HEAD dispatches like GET (uptime monitors), OPTIONS -> CORS preflight
+  (never ACAO '*'), payload limit 413, pre-auth
   rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
   per token (only after auth), POST: initialize/ping/tools/list/tools/call/
   resources/*, prompts/*, logging/setLevel, notifications/* (incl. initialized)
@@ -618,6 +619,9 @@ def mcp_handle(
     or batch).
     """
     method = event.get("httpMethod", "GET")
+    if method == "HEAD":
+        method = "GET"  # HEAD dispatches like GET (uptime monitors probe per
+        # HEAD); the platform edge strips the response body.
     path = event.get("path") or ""
 
     if method == "OPTIONS":
@@ -882,14 +886,14 @@ def mcp_handle(
     if method != "GET":
         return {
             "statusCode": 405,
-            "headers": json_headers({"Allow": "GET, POST, OPTIONS"}),
+            "headers": json_headers({"Allow": "GET, HEAD, POST, OPTIONS"}),
             "body": json.dumps(
                 {
                     "jsonrpc": "2.0",
                     "id": None,
                     "error": {
                         "code": -32600,
-                        "message": f"Method {method} not allowed (use GET, POST, OPTIONS)",
+                        "message": f"Method {method} not allowed (use GET, HEAD, POST, OPTIONS)",
                     },
                 }
             ),

@@ -640,11 +640,57 @@ def test_other_methods_get_405_with_allow(monkeypatch):
     for m in ("PUT", "DELETE", "PATCH"):
         resp = call(m)
         assert resp["statusCode"] == 405
-        assert resp["headers"]["Allow"] == "GET, POST, OPTIONS"
+        assert resp["headers"]["Allow"] == "GET, HEAD, POST, OPTIONS"
         assert resp["headers"]["X-Content-Type-Options"] == "nosniff"
         assert json.loads(resp["body"])["error"]["code"] == -32600
     # GET without /health path still returns health status (unchanged)
     assert call("GET")["statusCode"] == 200
+
+
+def test_head_dispatches_like_get(monkeypatch):
+    """Security review round 2 (product decision): HEAD fell into the 405
+    path although many uptime monitors probe per HEAD — HEAD now answers
+    like GET (the platform edge strips the response body)."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+
+    def call(method, path="/", auth=True):
+        return mcp_handle(
+            _event(method=method, path=path, auth=auth),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={"fn": "test"},
+        )
+
+    # public health check per HEAD — the uptime-monitor scenario
+    resp = call("HEAD", path="/some/path/health")
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["status"] == "healthy"
+    # HEAD needs auth like GET everywhere else (challenge, not 405)
+    resp = call("HEAD", auth=False)
+    assert resp["statusCode"] == 401
+    # server card per HEAD
+    monkeypatch.delenv("MCP_SERVER_CARD_NAME", raising=False)
+    monkeypatch.delenv("MCP_SERVER_DESCRIPTION", raising=False)
+    resp = mcp_handle(
+        _event(
+            method="HEAD",
+            path="/server-card",
+            auth=False,
+            extra_headers={"Host": "fn-123.functions.example.com"},
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info={"name": "billing-mcp", "version": "1.2.0"},
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert resp["statusCode"] == 200
+    assert "remotes" in json.loads(resp["body"])
 
 
 def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
