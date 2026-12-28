@@ -1,4 +1,5 @@
-"""Tests for scw_mcp.http (SSRF redirect protection, fetch_urls) and scw_mcp.cache."""
+"""Tests for scw_mcp.http_client (SSRF redirect protection, fetch_urls) and
+scw_mcp.cache, plus the deprecation shim scw_mcp.http."""
 
 import urllib.request
 
@@ -12,7 +13,7 @@ from scw_mcp import (
     TTLCache,
     fetch_urls,
 )
-from scw_mcp import http as http_mod
+from scw_mcp import http_client as http_mod
 
 
 def test_same_origin_redirect_handler_blocks_cross_origin():
@@ -389,7 +390,7 @@ def test_loading_guard_lock_guarded_and_thread_safe():
 
 
 def test_no_global_opener_install_on_import():
-    """Security review round 2: importing scw_mcp.http must not change
+    """Security review round 2: importing scw_mcp.http_client must not change
     urllib.request.urlopen() process-wide — install_opener mutated global
     state for consumer code that never opted in. The hardened path is
     explicit: http_open / OPENER.open."""
@@ -402,7 +403,7 @@ def test_redirect_downgrade_https_to_http_rejected():
     """Security review round 2: the redirect handler compared only the
     netloc — https -> http on the same host silently downgraded the
     connection to plaintext."""
-    from scw_mcp.http import SameOriginRedirectHandler
+    from scw_mcp.http_client import SameOriginRedirectHandler
 
     handler = SameOriginRedirectHandler()
 
@@ -435,7 +436,7 @@ def test_scheme_allowlist_blocks_non_http_schemes():
     alike (only fetch_many validated schemes before)."""
     import pytest
 
-    from scw_mcp.http import fetch_urls, get_with_retry, http_open
+    from scw_mcp.http_client import fetch_urls, get_with_retry, http_open
 
     bad_urls = [
         "file:///etc/passwd",
@@ -457,7 +458,7 @@ def test_user_agent_matches_current_release():
     """Security review round 2: the User-Agent was still scw-mcp/1.0 while
     the package is at v2.2.1 — the release-alignment PRs must keep it in
     sync (valuable for debugging in Scaleway logs)."""
-    from scw_mcp.http import USER_AGENT
+    from scw_mcp.http_client import USER_AGENT
 
     assert USER_AGENT == "scw-mcp/2.2.1"
 
@@ -469,7 +470,7 @@ def test_install_hardened_opener_is_explicit_opt_in():
     import urllib.request
 
     from scw_mcp import OPENER, install_hardened_opener
-    from scw_mcp.http import SameOriginRedirectHandler
+    from scw_mcp.http_client import SameOriginRedirectHandler
 
     try:
         assert urllib.request._opener is None  # not installed at import
@@ -483,3 +484,47 @@ def test_install_hardened_opener_is_explicit_opt_in():
         # restore the stdlib default for the other tests
         urllib.request.install_opener(None)
         assert urllib.request._opener is None
+
+
+def test_deprecated_http_shim_reexports_everything():
+    """Issue #82: scw_mcp.http is a deprecation shim for the renamed
+    scw_mcp.http_client — every public name re-exports identically and the
+    first import warns. Removed in v3.0."""
+    import subprocess
+    import sys
+    import warnings
+
+    import scw_mcp.http_client as hc
+    import scw_mcp.http as shim
+
+    # the import-time DeprecationWarning fired (fresh interpreter, since a
+    # second import in this process would not re-warn)
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-W",
+            "always::DeprecationWarning",
+            "-c",
+            "import scw_mcp.http",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "scw_mcp.http is deprecated" in out.stderr
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        for name in (
+            "OPENER",
+            "RETRYABLE_STATUSES",
+            "TLS_CONTEXT",
+            "USER_AGENT",
+            "SameOriginRedirectHandler",
+            "fetch_many",
+            "fetch_urls",
+            "get_with_retry",
+            "http_open",
+            "install_hardened_opener",
+        ):
+            assert getattr(shim, name) is getattr(hc, name), name
