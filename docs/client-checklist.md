@@ -28,9 +28,11 @@ and active with the current defaults (v2.2.1) once the function bundles
 - [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
   limit (only `/health` is exempt, issue #33): >120 requests within 60s from
   one IP → **429** with `Retry-After`
-- [ ] POST with a Host header containing CR/LF → the 401 challenge's
-  `resource_metadata` contains no raw CR/LF (control chars stripped —
-  no header-line forgery); quotes/backslashes are stripped as before
+- [ ] POST with a Host header outside the hostname grammar (quotes, CR/LF,
+  spaces) → the challenge carries **no `resource_metadata` at all** (charset
+  validation: an invalid Host behaves like a missing one — PRM 404, card
+  without remotes); with a valid Host and configured AS the challenge
+  carries it, with quotes/backslashes/CR/LF stripped (issue #50 layers)
 - [ ] POST without/with wrong token → **401** with `WWW-Authenticate`;
   `resource_metadata` appears **only when `MCP_AUTHORIZATION_SERVER` is
   configured** (static-token deployments omit the discovery link — issue #60);
@@ -81,7 +83,8 @@ and active with the current defaults (v2.2.1) once the function bundles
 ## Capabilities
 - [ ] `tools/list` without params → full list, no `nextCursor`; with
   `params.limit`/`params.cursor` → paged result, `nextCursor` only when more
-  items remain; invalid cursor/limit → -32602. Same for `resources/list`
+  items remain; a limit above 10,000 is capped to one page (not the full
+  list); invalid cursor/limit → -32602. Same for `resources/list`
 - [ ] `initialize` result advertises `capabilities.prompts` / `capabilities.logging`
   (prompts only if the consumer passed `list_prompts`/`get_prompt`)
 - [ ] `prompts/list` → 200 with `prompts` array; `prompts/get` with a listed
@@ -95,7 +98,9 @@ and active with the current defaults (v2.2.1) once the function bundles
 
 ## Audit
 - [ ] Function logs contain `AUDIT ... id=... dur_ms=... args_sha256=...` per
-  `tools/call` / `resources/read` / `prompts/get` — and never the token or
+  `tools/call` / `resources/read` / `prompts/get` — the list endpoints
+  (`resources/list`, `resources/templates/list`, `prompts/list`) audit
+  successes and failures with `dur_ms` too — and never the token or
   arguments in plaintext
 - [ ] Log-forging probe: a `tools/call` with a CR/LF in the JSON-RPC `id`
   produces exactly ONE `AUDIT` line (the id is escaped, capped at 64 chars,
