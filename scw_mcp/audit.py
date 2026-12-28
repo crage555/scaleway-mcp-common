@@ -61,7 +61,10 @@ def audit_log(
     not contain credential traces, not even derived ones (PR #123 decision)."""
     fields = [f"tool={_sanitize_log_field(str(tool_name))}", f"ok={ok}"]
     if request_id is not None:
-        fields.append(f"id={request_id}")
+        # security review round 2: the id is the third client-controlled
+        # channel (after tool label and error field) — sanitize it too and
+        # cap it, a non-scalar id would stringify to unbounded length.
+        fields.append(f"id={_sanitize_log_field(str(request_id))[:64]}")
     if duration_ms is not None:
         fields.append(f"dur_ms={duration_ms}")
     if args_hash:
