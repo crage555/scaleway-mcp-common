@@ -1829,3 +1829,40 @@ def test_supported_protocol_versions_is_exported():
         "2025-06-18",
     )
     assert "SUPPORTED_PROTOCOL_VERSIONS" in scw_mcp.__all__
+
+
+def test_health_readiness_non_serializable_value_never_500s():
+    """Security review round 3: a readiness callback returning a non-JSON
+    value (datetime, Decimal from a backend ping) made json.dumps raise
+    TypeError OUTSIDE the try block — the raw platform 500 on the public
+    monitoring endpoint that the docstring explicitly excludes. Values are
+    now stringified, like cached_readiness already sanitizes its payload."""
+    import datetime
+    import decimal
+
+    def readiness():
+        return {
+            "ready": True,
+            "blob_loaded": True,
+            "checked_at": datetime.datetime(2026, 12, 28, 3, 43, 0),
+            "ratio": decimal.Decimal("1.5"),
+            "nested": {"ts": [datetime.timedelta(hours=1)], "ok": True},
+        }
+
+    resp = mcp_handle(
+        _event(method="GET", path="/health", auth=False),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={"fn": "test"},
+        readiness=readiness,
+    )
+    assert resp["statusCode"] == 200
+    body = json.loads(resp["body"])
+    assert body["ready"] is True
+    assert body["checked_at"] == "2026-12-28 03:43:00"
+    assert body["ratio"] == "1.5"
+    assert body["nested"]["ok"] is True
+    assert isinstance(body["nested"]["ts"][0], str)
