@@ -85,8 +85,10 @@ stale data if a refresh fails, and raises `SourceUnavailable` on a cold start
 failure — which the gateway turns into a 503 + `Retry-After` instead of a 500.
 `GET /health` reports the `readiness` fields and flips to 503/degraded when
 not ready. A `readiness` callback that raises (backend ping down, consumer
-bug) degrades to the same JSON 503 — `/health` is the monitoring endpoint and
-never answers a raw platform 500.
+bug) degrades to the same JSON 503, and a non-JSON-serializable value
+(datetime, Decimal from a backend ping) is stringified instead of crashing
+the response — `/health` is the monitoring endpoint and never answers a raw
+platform 500.
 
 ## Modules
 
@@ -117,7 +119,7 @@ never answers a raw platform 500.
   (absent header stays allowed, backwards compatible)
 - Opt-in pagination on `tools/list`/`resources/list`: `params.cursor` /
   `params.limit` → `nextCursor` only when more items remain; without params
-  the full list (non-breaking)
+  the full list (non-breaking); `params.limit` is clamped to 10,000
 
 **Auth & rate limits**
 - Optional auth: `token=None` → public, `token=""` → fail-closed 401 with
@@ -193,11 +195,11 @@ never answers a raw platform 500.
 
 - **Auth**: timing-safe Bearer comparison, fail-closed on empty token, public
   only when explicitly `token=None`, 401 with `WWW-Authenticate`, token-length
-  and non-ASCII hygiene warnings at load time. Structural characters in the
-  401 challenge are escaped: `resource_metadata` can derive from the
-  client-controlled Host header, quotes/backslashes cannot break the
-  quoted-string and control characters (CR/LF) cannot forge header lines
-  (issue #50 + security review round 2).
+  and non-ASCII hygiene warnings at load time. `resource_metadata` can derive
+  from the client-controlled Host header — the Host passes a hostname-charset
+  check first (security review round 3): invalid values behave like a missing
+  Host, no attacker text ships at all; escaping in the challenge (quotes,
+  backslashes, CR/LF — issue #50 + round 2) remains as defense in depth.
 - **Rate limiting**: pre-auth per client IP *plus* per-token sliding window;
   bucket keys are SHA-256 hashes, never plaintext; JSON-RPC batches capped at
   100 items; both limits count once per HTTP request; bucket tables capped
@@ -293,6 +295,20 @@ Consumer-visible behavior changes of the review-round-2 hardening:
   now documented): on a warm instance the level applies to all clients, and
   the RFC 5424 severities are monotonically mapped (`alert`/`emergency`
   above `CRITICAL`).
+
+### Security review round 3
+
+- **Host header charset validation**: a Host outside the hostname grammar
+  no longer produces a base URL — the PRM answers 404, the server card
+  ships without `remotes`, the 401 challenge without `resource_metadata`.
+  Deployments that relied on unusual Host values should set
+  `MCP_PUBLIC_BASE_URL` (recommended anyway).
+- **`params.limit` is clamped to 10,000**: a limit above the cap returns
+  one full page plus `nextCursor` instead of the whole list.
+- **`GET /health` stringifies non-JSON readiness values** (datetime,
+  Decimal) instead of crashing — no client-visible change.
+- **List endpoints audit successes too** (with `dur_ms`): slightly more
+  `AUDIT` volume in Cockpit for `resources/list` etc.
 
 ## Verifying a consumer
 
