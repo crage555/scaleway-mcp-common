@@ -37,6 +37,7 @@ from .gateway import (
     DEFAULT_PROTOCOL_VERSION,
     MAX_BODY_BYTES,
     RETRY_AFTER_S,
+    SUPPORTED_PROTOCOL_VERSIONS,
     make_handle,
     mcp_handle,
 )
@@ -75,6 +76,7 @@ __all__ = [
     "OPENER",
     "RATE_WINDOW_SECONDS",
     "RETRY_AFTER_S",
+    "SUPPORTED_PROTOCOL_VERSIONS",
     "TLS_CONTEXT",
     "USER_AGENT",
     "BackendUnavailable",

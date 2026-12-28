@@ -137,3 +137,15 @@ def test_audit_log_request_id_sanitized_and_capped():
     assert "forged" in msg  # forensic content survives, escaped
     msg2 = cap.messages[1]
     assert len(msg2) < 200  # the dict id is capped, no unbounded str()
+
+
+def test_hash_args_is_stable_for_sets():
+    """Security review round 2: set iteration order is not defined — the
+    fingerprint must be identical for the same set built in different
+    insertion orders (was default=str)."""
+    from scw_mcp import hash_args as _hash
+
+    a = {"x", "y", "z"}
+    b = {"z", "y", "x"}
+    assert _hash({"tags": a}) == _hash({"tags": b})
+    assert _hash({"f": frozenset(a)}) == _hash({"f": frozenset(b)})

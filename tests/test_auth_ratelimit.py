@@ -159,3 +159,21 @@ def test_unauthorized_strips_structural_chars_from_resource_metadata():
     assert clean["headers"]["WWW-Authenticate"].endswith(
         ', resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
     )
+
+
+def test_check_auth_tolerates_ows_and_non_string_headers():
+    """Security review round 2: the parser accepted exactly 'Bearer ' with
+    one space (RFC 9110 allows any single whitespace run) and crashed with
+    AttributeError -> raw 500 on a non-string header value."""
+    from scw_mcp import check_auth
+
+    token = "t" + "x" * 40
+    # double space between scheme and token
+    assert check_auth({"headers": {"Authorization": f"Bearer  {token}"}}, token) is True
+    # lowercase scheme, surrounding whitespace
+    assert check_auth({"headers": {"Authorization": f"bearer {token} "}}, token) is True
+    # non-string header value: rejected, never a crash
+    assert check_auth({"headers": {"Authorization": None}}, token) is False
+    assert check_auth({"headers": {"Authorization": ["a"]}}, token) is False
+    # tab separator
+    assert check_auth({"headers": {"Authorization": f"Bearer\t{token}"}}, token) is True

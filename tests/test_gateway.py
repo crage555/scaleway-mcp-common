@@ -1750,3 +1750,15 @@ def test_logging_setlevel_severity_is_monotonic():
         assert root.level > logging.CRITICAL
     finally:
         root.setLevel(previous)
+
+
+def test_supported_protocol_versions_is_exported():
+    """Security review round 2: consumers need the tuple for their own
+    client version checks — it was defined in gateway but not exported."""
+    import scw_mcp
+
+    assert scw_mcp.SUPPORTED_PROTOCOL_VERSIONS == (
+        "2025-11-25",
+        "2025-06-18",
+    )
+    assert "SUPPORTED_PROTOCOL_VERSIONS" in scw_mcp.__all__

@@ -44,11 +44,18 @@ def check_auth(event: dict, token: str) -> bool:
     The scheme is case-insensitive (RFC 9110); the token is compared exactly."""
     if not token:
         return False  # no token configured -> reject to be safe
-    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    headers = {
+        k.lower(): v
+        for k, v in (event.get("headers") or {}).items()
+        if isinstance(v, str)
+    }
     auth = headers.get("authorization", "")
-    if auth[:7].lower() != "bearer ":
+    # split on any whitespace run (RFC 9110 optional whitespace): tolerates
+    # "Bearer  <token>" and never crashes on a non-string header value.
+    parts = auth.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
         return False
-    presented = auth[7:].strip()
+    presented = parts[1].strip()
     return hmac.compare_digest(presented.encode(), token.encode())
 
 

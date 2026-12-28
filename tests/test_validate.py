@@ -42,7 +42,9 @@ def test_parse_limit(monkeypatch):
     assert parse_limit("5", 10) == 5
     assert parse_limit(0, 10) == 10
     assert parse_limit(-3, 10) == 10
-    with pytest.raises(RuntimeError, match="must be an integer"):
+    # security review round 2: ValueError like validate_limit_offset /
+    # validate_cap — one convention for client-input errors
+    with pytest.raises(ValueError, match="must be an integer"):
         parse_limit("abc", 10)
 
 
