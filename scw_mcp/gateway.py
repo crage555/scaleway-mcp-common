@@ -2,7 +2,8 @@
 Serverless Functions: mcp_handle()/make_handle(). stdlib only.
 
 Behavior:
-- OPTIONS -> CORS preflight (never ACAO '*'), payload limit 413, pre-auth
+- HEAD dispatches like GET (uptime monitors), OPTIONS -> CORS preflight
+  (never ACAO '*'), payload limit 413, pre-auth
   rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
   per token (only after auth), POST: initialize/ping/tools/list/tools/call/
   resources/*, prompts/*, logging/setLevel, notifications/* (incl. initialized)
@@ -219,7 +220,11 @@ def _public_base_url(event: dict) -> str:
     base = env("MCP_PUBLIC_BASE_URL", "").rstrip("/")
     if base:
         return base
-    host = (event.get("headers") or {}).get("Host") or ""
+    # case-insensitive lookup like everywhere else in the package: a
+    # lowercase "host" header left the base URL empty (card without remotes,
+    # PRM 404, challenge without resource_metadata).
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    host = headers.get("host") or ""
     return f"https://{host}" if host else ""
 
 
@@ -411,10 +416,14 @@ def _dispatch(
                 args_hash=args_hash,
                 started=started,
             )
+            # SAS-10 applies to the 503 path as well: RuntimeError subclasses
+            # (e.g. BackendUnavailable) carry author-clean messages, anything
+            # else (OSError, ConnectionError) leaks hosts/paths via str(e).
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": -32000, "message": str(e)},
+                "error": {"code": -32000, "message": msg},
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
@@ -473,10 +482,11 @@ def _dispatch(
             _audit(
                 f"resources/read {uri[:60]}", ok=False, error=str(e), started=started
             )
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": -32000, "message": str(e)},
+                "error": {"code": -32000, "message": msg},
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
@@ -505,8 +515,16 @@ def _dispatch(
             "result": {"contents": [res]},
         }
     # tools/call
-    params = body.get("params", {})
+    # `or {}` like every other method: an explicit "params": null must be a
+    # JSON-RPC error, not an AttributeError -> HTTP 500.
+    params = body.get("params") or {}
     tool_name = params.get("name")
+    if not isinstance(tool_name, str) or not tool_name:
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32602, "message": "params.name is missing."},
+        }
     tool_args = params.get("arguments") or {}
     args_hash = hash_args(tool_args)
     started = time.monotonic()
@@ -516,10 +534,11 @@ def _dispatch(
         _audit(
             str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
         )
+        msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "error": {"code": -32000, "message": str(e)},
+            "error": {"code": -32000, "message": msg},
             "__unavailable__": retry_after_s,
         }
     except tool_error_classes as e:
@@ -635,6 +654,9 @@ def mcp_handle(
     or batch).
     """
     method = event.get("httpMethod", "GET")
+    if method == "HEAD":
+        method = "GET"  # HEAD dispatches like GET (uptime monitors probe per
+        # HEAD); the platform edge strips the response body.
     path = event.get("path") or ""
 
     if method == "OPTIONS":
@@ -908,14 +930,14 @@ def mcp_handle(
     if method != "GET":
         return {
             "statusCode": 405,
-            "headers": json_headers({"Allow": "GET, POST, OPTIONS"}),
+            "headers": json_headers({"Allow": "GET, HEAD, POST, OPTIONS"}),
             "body": json.dumps(
                 {
                     "jsonrpc": "2.0",
                     "id": None,
                     "error": {
                         "code": -32600,
-                        "message": f"Method {method} not allowed (use GET, POST, OPTIONS)",
+                        "message": f"Method {method} not allowed (use GET, HEAD, POST, OPTIONS)",
                     },
                 }
             ),

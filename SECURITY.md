@@ -20,8 +20,12 @@ caching. Security-relevant properties:
 - **Rate limit**: two in-memory sliding windows — pre-auth per client IP
   (`PREAUTH_RATE_LIMIT_PER_MINUTE`, default 120/60s, protects against
   401-floods before auth) and per token after successful auth
-  (`RATE_LIMIT_PER_MINUTE`, default 60/60s). Buckets are keyed by SHA-256
-  hash, never plaintext. 429 responses carry both the HTTP `Retry-After`
+  (`RATE_LIMIT_PER_MINUTE`, default 60/60s). Scope: per-instance burst
+  protection, not a global quota — with `maxScale > 1` or across cold
+  starts the windows do not share state, so the effective ceiling scales
+  with the number of active instances (deliberate trade-off: a shared
+  store would break the zero-runtime-dependency guarantee). Buckets are
+  keyed by SHA-256 hash, never plaintext. 429 responses carry both the HTTP `Retry-After`
   header and a machine-readable `error.data.retry_after`. JSON-RPC batches
   are capped at 100 items and `initialize` is rejected inside a batch
   (CPU-DoS protection).

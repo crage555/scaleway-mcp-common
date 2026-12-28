@@ -50,7 +50,8 @@ and active with the current defaults (v2.2.1) once the function bundles
   batch → per-item `-32600`
 - [ ] Body > 5.5 MiB → **413**; malformed JSON → **400**; deeply nested JSON
   (recursion bomb) → **400**, not 500; `PUT`/`DELETE` → **405** with
-  `Allow: GET, POST, OPTIONS`
+  `Allow: GET, HEAD, POST, OPTIONS` (HEAD dispatches like GET for uptime
+  monitors)
 - [ ] base64 body (`isBase64Encoded: true`) → processed like a plain body;
   invalid base64 → **400**
 - [ ] Backend unavailable (`unavailable_exceptions`) → **503** with
