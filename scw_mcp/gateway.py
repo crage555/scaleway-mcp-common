@@ -73,6 +73,9 @@ _log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 5_500_000  # Scaleway payload limit 6 MiB -> early 413
 MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
+MAX_PAGE_LIMIT = 10_000  # pagination cap: params.limit is clamped to this
+# (security review round 3): a limit of 10**9 forced the full list; the cap
+# matches the validate_cap treatment of client-controlled output sizes.
 DEFAULT_PROTOCOL_VERSION = "2025-11-25"
 # versions this gateway actually implements (newest first); initialize echoes
 # the client version only if listed here, else answers with the newest.
@@ -144,6 +147,7 @@ def _paginate(items: list, params: dict, request_id, key: str):
                     "message": "limit must be a positive integer",
                 },
             }
+        limit = min(limit, MAX_PAGE_LIMIT)
     page = items[offset:] if limit is None else items[offset : offset + limit]
     result = {key: page}
     nxt = offset + len(page)
@@ -214,9 +218,24 @@ def _server_card(server_info: dict, event: dict) -> dict:
     return card
 
 
+_HOST_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-:[]_")
+
+
+def _valid_host(host: str) -> bool:
+    """Host-header charset check (security review round 3): the value is
+    client-controlled and lands in PUBLICLY FETCHABLE documents — the PRM
+    `resource` and the server card `remotes.url`. Anything outside the
+    hostname grammar (letters, digits, `-`, `.`, `:`, IPv6 `[]`, `_`)
+    makes the base URL empty instead of shipping attacker text verbatim;
+    a broken-charset Host then behaves like a missing one (PRM 404, card
+    without remotes, challenge without resource_metadata)."""
+    return bool(host) and all(c in _HOST_CHARS for c in host.lower())
+
+
 def _public_base_url(event: dict) -> str:
     """Public base URL of this function: MCP_PUBLIC_BASE_URL env wins,
-    else https://<Host header>. Empty string if neither is available."""
+    else https://<Host header>. Empty string if neither is available or
+    the Host header fails the hostname charset check."""
     base = env("MCP_PUBLIC_BASE_URL", "").rstrip("/")
     if base:
         return base
@@ -225,7 +244,7 @@ def _public_base_url(event: dict) -> str:
     # PRM 404, challenge without resource_metadata).
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     host = headers.get("host") or ""
-    return f"https://{host}" if host else ""
+    return f"https://{host}" if _valid_host(host) else ""
 
 
 def _decode_body(event: dict) -> str:
