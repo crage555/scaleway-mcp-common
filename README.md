@@ -22,6 +22,7 @@ Pin to the latest release tag (e.g. `v2.2.1`) or a 40-char commit SHA — see
 - [Security & hardening highlights](#security--hardening-highlights)
 - [Deploying into a function zip](#deploying-into-a-function-zip)
 - [Verifying a consumer](#verifying-a-consumer)
+- [Migration notes (security review round 2)](#migration-notes-security-review-round-2)
 - [Development](#development)
 - [License](#license)
 
@@ -91,11 +92,11 @@ never answers a raw platform 500.
 
 | Module | Contents |
 | --- | --- |
-| `scw_mcp.gateway` | `mcp_handle` / `make_handle` — the shared JSON-RPC gateway (details below) |
+| `scw_mcp.gateway` | `mcp_handle` / `make_handle` — the shared JSON-RPC gateway (details below); `SUPPORTED_PROTOCOL_VERSIONS` exported for consumer-side version checks |
 | `scw_mcp.auth` | `load_token` (warns on short / non-ASCII tokens), `check_auth` (`hmac.compare_digest`, timing-safe, scheme case-insensitive), `unauthorized` (401 + `WWW-Authenticate`), `MIN_TOKEN_LENGTH` |
 | `scw_mcp.ratelimit` | `rate_limit_hit` — sliding window per token, only after auth; `preauth_rate_limit_hit` — sliding window per client IP, before auth (401-flood protection); both disable with `=0` |
-| `scw_mcp.http` | hardened opener (TLS 1.2+, cert verification, same-origin redirects only), `http_open`, `fetch_urls`, `fetch_many`, `get_with_retry` (details below) |
-| `scw_mcp.validate` | `env`, `env_int`, `parse_limit`, `validate_limit_offset`, `validate_cap`, `wrap_result`, `jsonrpc_error`, `cors_preflight`, `normalize_cve` |
+| `scw_mcp.http` | hardened opener (TLS 1.2+, cert verification, same-origin **and same-scheme** redirects only), `http_open` (scheme choke point: http/https only), `fetch_urls`, `fetch_many`, `get_with_retry` (details below) |
+| `scw_mcp.validate` | `env`, `env_int`, `parse_limit` (raises `ValueError` on bad input, like the other validators), `validate_limit_offset`, `validate_cap`, `wrap_result` (compact JSON — no token overhead in LLM content), `jsonrpc_error`, `cors_preflight`, `normalize_cve` |
 | `scw_mcp.audit` | `audit_log`, `hash_args` — timestamp + request id + tool + ok/error + duration_ms + args SHA-256 fingerprint; never token or plaintext arguments |
 | `scw_mcp.cache` | `TTLCache`, `LoadingGuard`, `BlobSource`, `SourceUnavailable`, `BackendUnavailable`, source registry (`register_blob_source`, `unavailable_exceptions()`, `health_sources()`) — lazy blob loading with stale fallback, transient-failure base (503 + Retry-After via `unavailable_exceptions`), a registry that keeps `/health` shape and 503 wiring identical across consumers, and `cached_readiness` (TTL-cached, fail-safe readiness probing) |
 
@@ -107,8 +108,11 @@ never answers a raw platform 500.
   answered with the newest supported, `2025-11-25`), `ping`,
   `tools/list`, `tools/call`, `resources/list|read|templates/list`,
   `prompts/list|get` (advertised via `capabilities` only when wired),
-  `logging/setLevel`, `notifications/*` → 202
-- JSON-RPC batch: capped at 100 items, no `initialize` in a batch
+  `logging/setLevel` (configures the process-wide root logger — on a warm
+  instance the level applies to all clients), `notifications/*` → 202
+- JSON-RPC batch: capped at 100 items, no `initialize` in a batch; a batch
+  of only notifications → 202 with an empty body (JSON-RPC 2.0: the server
+  MUST NOT return an empty array)
 - `MCP-Protocol-Version` header on POST: unsupported → 400 / -32020
   (absent header stays allowed, backwards compatible)
 - Opt-in pagination on `tools/list`/`resources/list`: `params.cursor` /
@@ -160,8 +164,9 @@ never answers a raw platform 500.
   result (`value_error_as_result=True`)
 - Malformed / deeply nested JSON → 400; oversized payloads → 413 (rejected
   at ~5.5 MB, ahead of Scaleway's 6 MiB function limit); unavailable backends
-  (`unavailable_exceptions`) → 503 + `Retry-After`; non GET/POST/OPTIONS →
-  explicit 405 + `Allow`
+  (`unavailable_exceptions`) → 503 + `Retry-After`; HEAD dispatches like GET
+  (uptime monitors; the platform edge strips the body); non
+  GET/HEAD/POST/OPTIONS → explicit 405 + `Allow`
 
 **HTTP response hygiene**
 - `X-Content-Type-Options: nosniff` on every JSON response
@@ -191,7 +196,8 @@ never answers a raw platform 500.
   and non-ASCII hygiene warnings at load time. Structural characters in the
   401 challenge are escaped: `resource_metadata` can derive from the
   client-controlled Host header, quotes/backslashes cannot break the
-  quoted-string (issue #50).
+  quoted-string and control characters (CR/LF) cannot forge header lines
+  (issue #50 + security review round 2).
 - **Rate limiting**: pre-auth per client IP *plus* per-token sliding window;
   bucket keys are SHA-256 hashes, never plaintext; JSON-RPC batches capped at
   100 items; both limits count once per HTTP request; bucket tables capped
@@ -201,13 +207,25 @@ never answers a raw platform 500.
   and then a shared bucket. `X-Forwarded-For` is client-controllable on
   Scaleway and is only honored behind `TRUST_X_FORWARDED_FOR=1`.
 - **Error hygiene**: generic 500 without internal details, readable -32000
-  for declared backend errors, malformed JSON → 400, oversized payloads →
-  413, unavailable backends → 503 + `Retry-After`.
+  for declared backend errors (also on the 503 path and for the list
+  callbacks — only RuntimeError messages pass through, everything else is
+  reduced to the class name), malformed JSON → 400, oversized payloads →
+  413, unavailable backends → 503 + `Retry-After` (with audit entry).
 - **Audit & privacy**: audit log records timestamp, request id, tool,
   ok/error, duration and a SHA-256 fingerprint of the arguments (forensics) —
   never the token (not even a fingerprint) and never arguments in plaintext.
+  All client-controlled fields (tool label, error text, JSON-RPC id) are
+  sanitized to a single line — CR/LF cannot forge additional log lines.
 - **SSRF-hardened HTTP client**: TLS 1.2+ with certificate verification,
-  redirects to foreign origins rejected (no credential leak via redirect).
+  redirects to a foreign origin **or a plaintext downgrade** (https→http on
+  the same host) rejected (no credential leak via redirect), and only
+  absolute `http(s)://` URLs accepted — `file://`, `ftp://` etc. are
+  rejected at the `http_open` choke point. The hardened opener is used
+  **explicitly** by the helpers; importing the package no longer installs
+  it globally — code calling `urllib.request.urlopen()` directly gets the
+  stdlib default opener unless the consumer opts in with
+  `install_hardened_opener()` (see
+  [Migration notes](#migration-notes)).
   Multi-request flows get a keep-alive session (`fetch_many`, issue #35: one
   TCP+TLS handshake for N sequential GETs with stale-connection retry) and
   bounded retry for idempotent GETs (`get_with_retry`, issue #41: only
@@ -244,6 +262,34 @@ own LICENSE or another file also present here, exclude it via
 ```
 bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
 ```
+
+## Migration notes (security review round 2)
+
+Consumer-visible behavior changes of the review-round-2 hardening:
+
+- **`urllib.request.urlopen()` no longer uses the hardened opener.**
+  Importing `scw_mcp` previously installed the TLS-1.2+/same-origin opener
+  process-wide; it now uses it explicitly in `http_open`/`fetch_urls`/
+  `fetch_many`/`get_with_retry`. Code calling `urllib.request.urlopen()`
+  directly gets the stdlib default opener (cert verification stays on, but
+  no TLS-1.2 floor and no redirect protection). Use the helpers — or restore
+  the global hardened behavior with one explicit call:
+  `scw_mcp.install_hardened_opener()` (no import-time side effect, opt-in in
+  the consumer handler).
+- **`parse_limit` raises `ValueError`** on invalid input (was `RuntimeError`),
+  matching `validate_limit_offset`/`validate_cap`. `except ValueError` now
+  covers all three.
+- **`wrap_result` emits compact JSON** (no `indent=2`): semantically
+  identical, fewer tokens in LLM content. Code diffing the raw string against
+  pretty-printed fixtures must re-generate them.
+- **HEAD dispatches like GET** (was 405). Uptime monitors probing per HEAD
+  now work; nobody who relied on 405-for-HEAD is known.
+- **A batch of only notifications answers 202 with an empty body** (was
+  200 with `[]`) per JSON-RPC 2.0.
+- **`logging/setLevel` configures the process-wide root logger** (unchanged,
+  now documented): on a warm instance the level applies to all clients, and
+  the RFC 5424 severities are monotonically mapped (`alert`/`emergency`
+  above `CRITICAL`).
 
 ## Verifying a consumer
 
