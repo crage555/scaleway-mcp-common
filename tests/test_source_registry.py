@@ -105,3 +105,81 @@ def test_registry_wires_gateway_503_retry_after():
     assert resp["statusCode"] == 503
     assert resp["headers"]["Retry-After"] == "30"
     assert json.loads(resp["body"])["error"]["code"] == -32000
+
+
+def test_blob_source_caches_a_legitimate_none(monkeypatch):
+    """Security review round 2: get() could not distinguish a cached None
+    VALUE from a miss — a parse_fn legitimately returning None made ensure()
+    reload the blob on every call (permanent loader). get_entry() can, and
+    cache.set now happens inside the loading guard."""
+    src = BlobSource(
+        ttl_s=3600,
+        key="nullable",
+        fetch_fn=lambda: b"raw",
+        parse_fn=lambda raw: None,
+    )
+    assert src.ensure() == (None, False)
+    assert src.ensure() == (None, False)  # second call served from the cache
+
+
+def test_blob_source_sets_cache_inside_the_guard(monkeypatch):
+    """The guard must still be held when the value lands in the cache —
+    a second thread must see 'still loading' instead of re-loading."""
+    import threading
+
+    seen = []
+
+    def slow_fetch():
+        seen.append("fetch")
+        import time
+
+        time.sleep(0.05)
+        return b"raw"
+
+    src = BlobSource(
+        ttl_s=3600, key="guarded", fetch_fn=slow_fetch, parse_fn=lambda raw: "v"
+    )
+    results = []
+    t = threading.Thread(target=lambda: results.append(src.ensure()))
+    t.start()
+    try:
+        src.ensure()
+    except SourceUnavailable:
+        pass  # the duplicate-load protection kicked in — exactly the point
+    t.join()
+    assert seen == ["fetch"]  # fetched exactly once
+
+
+def test_ttlcache_is_thread_safe_smoke():
+    """Issue #49 lesson applied (security review round 2): concurrent
+    get/set/expire/eviction on one TTLCache must not raise."""
+    import threading
+
+    from scw_mcp import TTLCache
+
+    cache = TTLCache(ttl_s=60, maxsize=8)
+
+    def hammer(n):
+        for i in range(n):
+            cache.set(i % 16, i)
+            cache.get(i % 16)
+            cache.expire(i % 16)
+            cache.get_any(i % 16)
+            len(cache)
+
+    threads = [threading.Thread(target=hammer, args=(300,)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+
+def test_ttlcache_expire_makes_entry_stale():
+    from scw_mcp import TTLCache
+
+    cache = TTLCache(ttl_s=3600)
+    cache.set("k", "v")
+    assert cache.get("k") == "v"
+    cache.expire("k")
+    assert cache.get("k") is None
+    assert cache.get_any("k") == ("v", True)  # stale value still served as fallback

@@ -1512,3 +1512,113 @@ def test_unknown_well_known_gets_answer_404_not_401(monkeypatch):
         health_info={},
     )
     assert r["statusCode"] == 401
+
+
+def test_batch_of_pure_notifications_returns_202_empty(monkeypatch):
+    """JSON-RPC 2.0: the server MUST NOT return an empty array — a batch of
+    only notifications is acknowledged like a single notification: 202
+    with an empty body (previously 200 with [])."""
+    body = json.dumps(
+        [
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": 1},
+            },
+        ]
+    )
+    resp = _call(body)
+    assert resp["statusCode"] == 202
+    assert resp["body"] == ""
+
+
+def test_list_callbacks_share_the_call_failure_discipline():
+    """Security review round 2: list_resources/templates/list_prompts ran
+    without try — a backend outage meant a generic 500 without an audit
+    entry. They now map like tools/call: unavailable -> 503 + Retry-After,
+    backend errors -> -32000 with the SAS-10 public message."""
+
+    def list_resources():
+        raise SourceUnavailable("index not loaded yet")
+
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+        list_resources=list_resources,
+        unavailable_exceptions=(SourceUnavailable,),
+    )
+    assert resp["statusCode"] == 503
+    assert resp["headers"]["Retry-After"] == "30"
+
+    def list_prompts():
+        raise OSError("http://internal-host:8080/secret/path")
+
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "prompts/list"})
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+        list_prompts=list_prompts,
+        tool_error_classes=(OSError,),
+    )
+    assert resp["statusCode"] == 200
+    message = json.loads(resp["body"])["error"]["message"]
+    assert "internal-host" not in message and "OSError" in message
+
+    def list_templates():
+        raise SourceUnavailable("templates backend down")
+
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/templates/list"})
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda *a: None,
+        health_info={},
+        list_resource_templates=list_templates,
+        unavailable_exceptions=(SourceUnavailable,),
+    )
+    assert resp["statusCode"] == 503
+
+
+def test_logging_setlevel_severity_is_monotonic():
+    """RFC 5424: alert is more severe than error, emergency above critical —
+    the old mapping (alert=ERROR, emergency=CRITICAL) was not monotonic."""
+    import logging
+
+    root = logging.getLogger()
+    previous = root.level
+    try:
+        for level, expected in (
+            ("error", logging.ERROR),
+            ("critical", logging.CRITICAL),
+            ("alert", 60),
+            ("emergency", 70),
+        ):
+            _call(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "logging/setLevel",
+                        "params": {"level": level},
+                    }
+                )
+            )
+            assert root.level == expected, level
+        assert root.level > logging.CRITICAL
+    finally:
+        root.setLevel(previous)
