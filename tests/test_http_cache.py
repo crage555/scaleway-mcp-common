@@ -460,3 +460,26 @@ def test_user_agent_matches_current_release():
     from scw_mcp.http import USER_AGENT
 
     assert USER_AGENT == "scw-mcp/2.2.1"
+
+
+def test_install_hardened_opener_is_explicit_opt_in():
+    """The global opener is gone from module import (security review round 2)
+    — but one explicit call restores the hardened urlopen() behavior
+    process-wide, for consumers with direct urlopen() calls."""
+    import urllib.request
+
+    from scw_mcp import OPENER, install_hardened_opener
+    from scw_mcp.http import SameOriginRedirectHandler
+
+    try:
+        assert urllib.request._opener is None  # not installed at import
+        returned = install_hardened_opener()
+        assert returned is OPENER
+        assert urllib.request._opener is OPENER
+        # the installed opener really is the hardened one
+        handlers = [type(h) for h in OPENER.handlers]
+        assert SameOriginRedirectHandler in handlers
+    finally:
+        # restore the stdlib default for the other tests
+        urllib.request.install_opener(None)
+        assert urllib.request._opener is None

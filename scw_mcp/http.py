@@ -62,7 +62,19 @@ OPENER: urllib.request.OpenerDirector = urllib.request.build_opener(
 # install_opener on module import changed urlopen() behavior for the whole
 # function process, including consumer code that never opted in. Consumers
 # calling urllib.request.urlopen() themselves now get the stdlib default
-# opener — they must use http_open (or OPENER.open) for the hardened path.
+# opener — they must use http_open (or OPENER.open) for the hardened path,
+# or restore the global hardened behavior with install_hardened_opener().
+
+
+def install_hardened_opener() -> urllib.request.OpenerDirector:
+    """Explicit opt-in: make urllib.request.urlopen() use the hardened
+    opener (TLS 1.2+, same-origin + same-scheme redirects) process-wide.
+    Restores the pre-review-round-2 global behavior for consumers with
+    direct urlopen() calls — deliberately one explicit call in the consumer
+    handler instead of a hidden side effect at import. Returns the opener
+    so callers can also wire it into their own machinery."""
+    urllib.request.install_opener(OPENER)
+    return OPENER
 
 
 def http_open(url, timeout_s, data=None, headers=None):
