@@ -30,17 +30,28 @@ caching. Security-relevant properties:
   are capped at 100 items and `initialize` is rejected inside a batch
   (CPU-DoS protection).
 - **HTTP**: TLS 1.2+ enforced, certificate verification on, redirects to a
-  different origin are rejected (no credential leak via redirect).
+  different origin or a plaintext downgrade (https→http on the same host)
+  are rejected (no credential leak via redirect), and only absolute
+  `http(s)://` URLs are accepted — `file://`, `ftp://` etc. are rejected at
+  the `http_open` choke point. The hardened opener is used explicitly by
+  the helpers, not installed globally at import.
 - **Error handling**: undeclared exceptions return a generic HTTP 500 —
   internal details (hosts, paths, banners) never reach the client.
-  `RuntimeError` messages are treated as author-clean and passed through.
-  Method handling is explicit: 405 + `Allow` for non GET/POST/OPTIONS,
+  `RuntimeError` messages are treated as author-clean and passed through —
+  on every error path (tools/call, resources, prompts, the list callbacks
+  and the 503 path alike), everything else is reduced to the class name.
+  Method handling is explicit: HEAD dispatches like GET (platform edge
+  strips the body), 405 + `Allow` for the remaining non
+  GET/HEAD/POST/OPTIONS methods,
   413 for oversized payloads, 400 for malformed/deeply-nested JSON,
   503 + `Retry-After` for unavailable backends. Every JSON response carries
   `X-Content-Type-Options: nosniff`.
 - **Audit log**: contains timestamp, request id, tool name, ok/error,
   duration and a truncated SHA-256 fingerprint of the arguments — never
-  tokens and never arguments in plaintext.
+  tokens and never arguments in plaintext. Every client-controlled field
+  (tool label, error text, JSON-RPC id) is sanitized to a single line and
+  the id is capped, so CR/LF or oversized ids cannot forge or bloat log
+  lines (log-forging resistance).
 - **CORS**: `Access-Control-Allow-Origin` is never set (not even `*`).
 - **Discovery metadata**: the SEP-2127 server card (`GET /server-card` and
   the legacy `.well-known/mcp/server-card*` homes) is public and serves only

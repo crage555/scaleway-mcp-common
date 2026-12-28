@@ -28,6 +28,9 @@ and active with the current defaults (v2.2.1) once the function bundles
 - [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
   limit (only `/health` is exempt, issue #33): >120 requests within 60s from
   one IP → **429** with `Retry-After`
+- [ ] POST with a Host header containing CR/LF → the 401 challenge's
+  `resource_metadata` contains no raw CR/LF (control chars stripped —
+  no header-line forgery); quotes/backslashes are stripped as before
 - [ ] POST without/with wrong token → **401** with `WWW-Authenticate`;
   `resource_metadata` appears **only when `MCP_AUTHORIZATION_SERVER` is
   configured** (static-token deployments omit the discovery link — issue #60);
@@ -50,12 +53,17 @@ and active with the current defaults (v2.2.1) once the function bundles
   batch → per-item `-32600`
 - [ ] Body > 5.5 MiB → **413**; malformed JSON → **400**; deeply nested JSON
   (recursion bomb) → **400**, not 500; `PUT`/`DELETE` → **405** with
-  `Allow: GET, HEAD, POST, OPTIONS` (HEAD dispatches like GET for uptime
-  monitors)
+  `Allow: GET, HEAD, POST, OPTIONS`
+- [ ] `HEAD /health` (no token) → **200** (HEAD dispatches like GET — the
+  uptime-monitor scenario; the edge strips the body)
+- [ ] `tools/call` with `"params": null` → **-32602** (`params.name is
+  missing`), not a 500
 - [ ] base64 body (`isBase64Encoded: true`) → processed like a plain body;
   invalid base64 → **400**
 - [ ] Backend unavailable (`unavailable_exceptions`) → **503** with
-  `Retry-After` header
+  `Retry-After` header — on `tools/call`, `resources/*`, `prompts/get` AND
+  the list callbacks (`resources/list`, `resources/templates/list`,
+  `prompts/list`), each with an `AUDIT` line in the function log
 - [ ] Every JSON response carries `X-Content-Type-Options: nosniff`
 
 ## Tools, resources, structured output
@@ -79,13 +87,19 @@ and active with the current defaults (v2.2.1) once the function bundles
 - [ ] `prompts/list` → 200 with `prompts` array; `prompts/get` with a listed
   name → 200; unknown name → `-32601`; missing `params.name` → `-32602`
 - [ ] `logging/setLevel` with `{"level": "debug"}` → 200 `{}`; invalid level →
-  `-32602`
-- [ ] `notifications/initialized` after `initialize` → **202**, empty body
+  `-32602`. Note: it configures the process-wide root logger — on a warm
+  instance the level applies to all clients
+- [ ] `notifications/initialized` after `initialize` → **202**, empty body;
+  a JSON-RPC batch of only notifications → **202** with an empty body too
+  (never `200 []` — JSON-RPC 2.0 forbids an empty response array)
 
 ## Audit
 - [ ] Function logs contain `AUDIT ... id=... dur_ms=... args_sha256=...` per
   `tools/call` / `resources/read` / `prompts/get` — and never the token or
   arguments in plaintext
+- [ ] Log-forging probe: a `tools/call` with a CR/LF in the JSON-RPC `id`
+  produces exactly ONE `AUDIT` line (the id is escaped, capped at 64 chars,
+  never a second forged line)
 
 ## Bundle / deploy packaging
 - [ ] Consumer bundles this repo at the **repo root** (`bundle: "crage555/scaleway-mcp-common@<sha>"`) — the zip then contains `scw_mcp/` as a package
