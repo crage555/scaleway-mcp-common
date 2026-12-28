@@ -8,7 +8,7 @@ Module layout:
 - auth:      load_token/check_auth/unauthorized (timing-safe, fail-closed)
 - ratelimit: rate_limit_hit (sliding window per token, only after auth),
              preauth_rate_limit_hit (sliding window per client IP, before auth)
-- http:      TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls,
+- http_client: TLS 1.2+ opener, SameOriginRedirectHandler, http_open, fetch_urls,
              fetch_many (keep-alive session, one handshake for N requests),
              get_with_retry (bounded retry for idempotent GETs),
              install_hardened_opener (explicit global opt-in)
@@ -42,7 +42,7 @@ from .gateway import (
     make_handle,
     mcp_handle,
 )
-from .http import (
+from .http_client import (
     OPENER,
     TLS_CONTEXT,
     USER_AGENT,

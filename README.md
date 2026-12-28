@@ -95,7 +95,7 @@ never answers a raw platform 500.
 | `scw_mcp.gateway` | `mcp_handle` / `make_handle` — the shared JSON-RPC gateway (details below); `SUPPORTED_PROTOCOL_VERSIONS` exported for consumer-side version checks |
 | `scw_mcp.auth` | `load_token` (warns on short / non-ASCII tokens), `check_auth` (`hmac.compare_digest`, timing-safe, scheme case-insensitive), `unauthorized` (401 + `WWW-Authenticate`), `MIN_TOKEN_LENGTH` |
 | `scw_mcp.ratelimit` | `rate_limit_hit` — sliding window per token, only after auth; `preauth_rate_limit_hit` — sliding window per client IP, before auth (401-flood protection); both disable with `=0` |
-| `scw_mcp.http` | hardened opener (TLS 1.2+, cert verification, same-origin **and same-scheme** redirects only), `http_open` (scheme choke point: http/https only), `fetch_urls`, `fetch_many`, `get_with_retry` (details below) |
+| `scw_mcp.http_client` | hardened opener (TLS 1.2+, cert verification, same-origin **and same-scheme** redirects only), `http_open` (scheme choke point: http/https only), `fetch_urls`, `fetch_many`, `get_with_retry`, `install_hardened_opener` (details below). The module was renamed from `scw_mcp.http` (issue #82, stdlib-name collision); the old import path works via a deprecation shim until v3.0 |
 | `scw_mcp.validate` | `env`, `env_int`, `parse_limit` (raises `ValueError` on bad input, like the other validators), `validate_limit_offset`, `validate_cap`, `wrap_result` (compact JSON — no token overhead in LLM content), `jsonrpc_error`, `cors_preflight`, `normalize_cve` |
 | `scw_mcp.audit` | `audit_log`, `hash_args` — timestamp + request id + tool + ok/error + duration_ms + args SHA-256 fingerprint; never token or plaintext arguments |
 | `scw_mcp.cache` | `TTLCache`, `LoadingGuard`, `BlobSource`, `SourceUnavailable`, `BackendUnavailable`, source registry (`register_blob_source`, `unavailable_exceptions()`, `health_sources()`) — lazy blob loading with stale fallback, transient-failure base (503 + Retry-After via `unavailable_exceptions`), a registry that keeps `/health` shape and 503 wiring identical across consumers, and `cached_readiness` (TTL-cached, fail-safe readiness probing) |
@@ -255,7 +255,10 @@ Deploy the package into your function zip either by vendoring it or via the
 (SHA-pinned `owner/repo@<sha>`). Bundle at the **repo root** so the zip gets
 `scw_mcp/` as a package — never use the `:subdir` form (`:scw_mcp`): the deploy
 flattens bundle contents into the zip root, `http.py` would shadow the stdlib
-`http` module and the function dies at boot (issue #29). If your repo ships its
+`http` module and the function dies at boot (issue #29). The core module is
+renamed to `http_client.py` (issue #82), but the deprecation shim
+`scw_mcp/http.py` still ships until v3.0 — the bundle-at-the-root rule stays
+mandatory until then. If your repo ships its
 own LICENSE or another file also present here, exclude it via
 `package.patterns` (`!LICENSE`, …) so the merge never collides (issue #26):
 
