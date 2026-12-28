@@ -1799,3 +1799,60 @@ def test_health_readiness_non_serializable_value_never_500s():
     assert body["ratio"] == "1.5"
     assert body["nested"]["ok"] is True
     assert isinstance(body["nested"]["ts"][0], str)
+
+
+def test_notification_with_id_still_202():
+    """Documented deviation (security review round 3): JSON-RPC 2.0 says a
+    request with an id MUST be answered — but real-world MCP clients send
+    ids on notifications, so a notifications/* method with an id is
+    deliberately treated as a notification: 202, no response."""
+    resp = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "notifications/initialized",
+            }
+        )
+    )
+    assert resp["statusCode"] == 202
+    assert resp["body"] == ""
+
+
+def test_list_success_is_audited_with_duration():
+    """Security review round 3: the list callbacks now audit successes too
+    (with dur_ms), like tools/call — the audit trail covers the cheapest
+    endpoints uniformly, not only their failures."""
+    import logging
+
+    from scw_mcp.audit import _log
+
+    class _Capture(logging.Handler):
+        def __init__(self):
+            super().__init__(level=logging.INFO)
+            self.messages = []
+
+        def emit(self, record):
+            self.messages.append(record.getMessage())
+
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+        resp = mcp_handle(
+            _event(body=body),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+            list_resources=lambda: [{"uri": "test://x"}],
+        )
+        assert resp["statusCode"] == 200
+        audited = [m for m in cap.messages if "resources/list" in m]
+        assert len(audited) == 1
+        assert "ok=True" in audited[0]
+        assert "dur_ms=" in audited[0]
+    finally:
+        _log.removeHandler(cap)

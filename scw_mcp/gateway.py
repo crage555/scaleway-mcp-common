@@ -7,7 +7,10 @@ Behavior:
   rate limit 429 per client IP (before auth), Bearer auth 401, rate limit 429
   per token (only after auth), POST: initialize/ping/tools/list/tools/call/
   resources/*, prompts/*, logging/setLevel, notifications/* (incl. initialized)
-  -> 202, JSON-RPC batch (list, max MAX_BATCH_ITEMS,
+  -> 202 — a notification method WITH an id is deliberately treated as a
+  notification too (no response), a conscious deviation from JSON-RPC 2.0
+  made for real-world MCP clients that send ids on notifications,
+  JSON-RPC batch (list, max MAX_BATCH_ITEMS,
   no initialize in batch), base64 bodies.
 - GET /health is public (no token) and reports readiness: status "healthy"/
   "degraded" + "ready" flag + extra fields from the optional `readiness`
@@ -301,11 +304,14 @@ def _dispatch(
         (security review round 2): unavailable -> 503 + Retry-After +
         audit, backend errors -> -32000 with the SAS-10 public message +
         audit — a backend outage must not surface as a generic 500
-        without an audit entry."""
+        without an audit entry. Successes are audited too, with duration
+        (security review round 3): the audit trail covers the cheapest
+        endpoints uniformly, not only their failures."""
+        started = time.monotonic()
         try:
-            return (fn() if fn else []), None
+            items = fn() if fn else []
         except unavailable_exceptions as e:
-            _audit(label, ok=False, error=str(e))
+            _audit(label, ok=False, error=str(e), started=started)
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return None, {
                 "jsonrpc": "2.0",
@@ -314,13 +320,15 @@ def _dispatch(
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
-            _audit(label, ok=False, error=str(e))
+            _audit(label, ok=False, error=str(e), started=started)
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return None, {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "error": {"code": -32000, "message": msg},
             }
+        _audit(label, ok=True, started=started)
+        return items, None
 
     if isinstance(mcp_method, str) and mcp_method.startswith("notifications/"):
         return {"__notification__": True, "id": request_id}
