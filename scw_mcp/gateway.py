@@ -219,7 +219,11 @@ def _public_base_url(event: dict) -> str:
     base = env("MCP_PUBLIC_BASE_URL", "").rstrip("/")
     if base:
         return base
-    host = (event.get("headers") or {}).get("Host") or ""
+    # case-insensitive lookup like everywhere else in the package: a
+    # lowercase "host" header left the base URL empty (card without remotes,
+    # PRM 404, challenge without resource_metadata).
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    host = headers.get("host") or ""
     return f"https://{host}" if host else ""
 
 
@@ -377,10 +381,14 @@ def _dispatch(
                 args_hash=args_hash,
                 started=started,
             )
+            # SAS-10 applies to the 503 path as well: RuntimeError subclasses
+            # (e.g. BackendUnavailable) carry author-clean messages, anything
+            # else (OSError, ConnectionError) leaks hosts/paths via str(e).
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": -32000, "message": str(e)},
+                "error": {"code": -32000, "message": msg},
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
@@ -438,10 +446,11 @@ def _dispatch(
             _audit(
                 f"resources/read {uri[:60]}", ok=False, error=str(e), started=started
             )
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": -32000, "message": str(e)},
+                "error": {"code": -32000, "message": msg},
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
@@ -470,8 +479,16 @@ def _dispatch(
             "result": {"contents": [res]},
         }
     # tools/call
-    params = body.get("params", {})
+    # `or {}` like every other method: an explicit "params": null must be a
+    # JSON-RPC error, not an AttributeError -> HTTP 500.
+    params = body.get("params") or {}
     tool_name = params.get("name")
+    if not isinstance(tool_name, str) or not tool_name:
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32602, "message": "params.name is missing."},
+        }
     tool_args = params.get("arguments") or {}
     args_hash = hash_args(tool_args)
     started = time.monotonic()
@@ -481,10 +498,11 @@ def _dispatch(
         _audit(
             str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
         )
+        msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "error": {"code": -32000, "message": str(e)},
+            "error": {"code": -32000, "message": msg},
             "__unavailable__": retry_after_s,
         }
     except tool_error_classes as e:
