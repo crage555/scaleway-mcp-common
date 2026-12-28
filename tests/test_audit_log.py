@@ -112,3 +112,15 @@ def test_audit_log_escapes_control_characters():
     msg = cap.messages[0]
     assert "\\x00" in msg and "\\x07" in msg and "\\x1b" in msg and "\\x7f" in msg
     assert "\x00" not in msg and "\x1b" not in msg and "\x7f" not in msg
+
+
+def test_hash_args_is_stable_for_sets():
+    """Security review round 2: set iteration order is not defined — the
+    fingerprint must be identical for the same set built in different
+    insertion orders (was default=str)."""
+    from scw_mcp import hash_args as _hash
+
+    a = {"x", "y", "z"}
+    b = {"z", "y", "x"}
+    assert _hash({"tags": a}) == _hash({"tags": b})
+    assert _hash({"f": frozenset(a)}) == _hash({"f": frozenset(b)})

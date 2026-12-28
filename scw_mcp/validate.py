@@ -39,12 +39,15 @@ def env_int(name: str, default: int) -> int:
 
 
 def parse_limit(raw: object, default: int) -> int:
+    """Invalid input raises ValueError like validate_limit_offset /
+    validate_cap (security review round 2: it was the only RuntimeError in
+    this error category — consumers catching ValueError now cover it too)."""
     if raw is None or raw == "":
         return default
     try:
         limit = int(raw)
     except (TypeError, ValueError):
-        raise RuntimeError("limit must be an integer.") from None
+        raise ValueError("limit must be an integer.") from None
     return limit if limit > 0 else default
 
 

@@ -26,10 +26,18 @@ _log.addHandler(_audit_handler)
 _log.propagate = False
 
 
+def _stable_default(o):
+    """json.dumps default: sets are unordered — sorting them keeps the
+    fingerprint stable across calls (security review round 2)."""
+    if isinstance(o, (set, frozenset)):
+        return sorted(o, key=repr)
+    return str(o)
+
+
 def hash_args(args) -> str:
     """Truncated SHA-256 of the canonical JSON of tool arguments — the log
     records the fingerprint, never the arguments themselves."""
-    blob = json.dumps(args, sort_keys=True, default=str).encode()
+    blob = json.dumps(args, sort_keys=True, default=_stable_default).encode()
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
