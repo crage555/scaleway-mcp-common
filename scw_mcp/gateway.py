@@ -275,6 +275,32 @@ def _dispatch(
             args_hash=args_hash,
         )
 
+    def _run_list(label, fn):
+        """List callbacks get the same failure discipline as tools/call
+        (security review round 2): unavailable -> 503 + Retry-After +
+        audit, backend errors -> -32000 with the SAS-10 public message +
+        audit — a backend outage must not surface as a generic 500
+        without an audit entry."""
+        try:
+            return (fn() if fn else []), None
+        except unavailable_exceptions as e:
+            _audit(label, ok=False, error=str(e))
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
+            return None, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32000, "message": msg},
+                "__unavailable__": retry_after_s,
+            }
+        except tool_error_classes as e:
+            _audit(label, ok=False, error=str(e))
+            msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
+            return None, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32000, "message": msg},
+            }
+
     if isinstance(mcp_method, str) and mcp_method.startswith("notifications/"):
         return {"__notification__": True, "id": request_id}
     allowed = ["initialize", "ping", "tools/list", "tools/call", "logging/setLevel"]
@@ -331,6 +357,11 @@ def _dispatch(
     if mcp_method == "logging/setLevel":
         # MCP spec: client sets the server log level (RFC 5424 severities)
         level = (body.get("params") or {}).get("level")
+        # RFC 5424 severity order (debug < ... < emergency) — alert and
+        # emergency step above ERROR/CRITICAL (security review round 2:
+        # alert==ERROR and emergency==CRITICAL were not monotonic).
+        # logging/setLevel configures the ROOT logger: process-wide for all
+        # clients of the warm instance, it is a deliberate global switch.
         levels = {
             "debug": logging.DEBUG,
             "info": logging.INFO,
@@ -338,8 +369,8 @@ def _dispatch(
             "warning": logging.WARNING,
             "error": logging.ERROR,
             "critical": logging.CRITICAL,
-            "alert": 40,
-            "emergency": logging.FATAL,
+            "alert": 60,
+            "emergency": 70,
         }
         if level not in levels:
             return {
@@ -355,10 +386,13 @@ def _dispatch(
             return err
         return {"jsonrpc": "2.0", "id": request_id, "result": page}
     if mcp_method == "prompts/list":
+        items, err = _run_list("prompts/list", list_prompts)
+        if err:
+            return err
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "result": {"prompts": list_prompts() if list_prompts else []},
+            "result": {"prompts": items},
         }
     if mcp_method == "prompts/get":
         params = body.get("params") or {}
@@ -417,20 +451,21 @@ def _dispatch(
         )
         return {"jsonrpc": "2.0", "id": request_id, "result": res}
     if mcp_method == "resources/list":
-        items = list_resources() if list_resources else []
-        page, err = _paginate(items, body.get("params") or {}, request_id, "resources")
+        items, err = _run_list("resources/list", list_resources)
         if err:
             return err
+        page, perr = _paginate(items, body.get("params") or {}, request_id, "resources")
+        if perr:
+            return perr
         return {"jsonrpc": "2.0", "id": request_id, "result": page}
     if mcp_method == "resources/templates/list":
+        items, err = _run_list("resources/templates/list", list_resource_templates)
+        if err:
+            return err
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "result": {
-                "resourceTemplates": (
-                    list_resource_templates() if list_resource_templates else []
-                )
-            },
+            "result": {"resourceTemplates": items},
         }
     if mcp_method == "resources/read":
         uri = (body.get("params") or {}).get("uri")
@@ -834,6 +869,15 @@ def mcp_handle(
                     if resp["statusCode"] == 202:
                         continue  # notification in batch -> omitted from the response
                     responses.append(json.loads(resp["body"]))
+                if not responses:
+                    # JSON-RPC 2.0: the server MUST NOT return an empty array
+                    # — a batch of pure notifications is acknowledged like a
+                    # single notification: 202 with an empty body.
+                    return {
+                        "statusCode": 202,
+                        "headers": json_headers(),
+                        "body": "",
+                    }
                 return {
                     "statusCode": 200,
                     "headers": json_headers(),

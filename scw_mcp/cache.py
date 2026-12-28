@@ -11,46 +11,69 @@ from collections import OrderedDict
 
 
 class TTLCache:
+    """Lock-guarded like LoadingGuard and the readiness cache (the issue #49
+    check-then-act lesson): BlobSource reaches the cache from multiple
+    threads, and an unguarded OrderedDict can raise KeyError inside the
+    eviction loop under load (security review round 2)."""
+
     def __init__(self, ttl_s, maxsize=None):
         self.ttl_s = ttl_s
         self.maxsize = maxsize
         self._data = OrderedDict()
+        self._lock = threading.Lock()
 
     def _fresh(self, ts, now):
         return now - ts < self.ttl_s
 
     def get(self, key):
-        item = self._data.get(key)
-        if item is not None and self._fresh(item[1], time.time()):
-            return item[0]
-        return None
+        with self._lock:
+            item = self._data.get(key)
+            if item is not None and self._fresh(item[1], time.time()):
+                return item[0]
+            return None
 
     def get_any(self, key):
-        item = self._data.get(key)
-        if item is None:
-            return None, False
-        return item[0], not self._fresh(item[1], time.time())
+        with self._lock:
+            item = self._data.get(key)
+            if item is None:
+                return None, False
+            return item[0], not self._fresh(item[1], time.time())
+
+    def get_entry(self, key):
+        """Fresh (value, ts) entry or None — unlike get(), a cached None
+        VALUE is distinguishable from a miss (BlobSource relies on this)."""
+        with self._lock:
+            item = self._data.get(key)
+            if item is not None and self._fresh(item[1], time.time()):
+                return item
+            return None
 
     def set(self, key, value):
-        self._data[key] = (value, time.time())
-        self._data.move_to_end(key)
-        if self.maxsize is not None:
-            while len(self._data) > self.maxsize:
-                self._data.popitem(last=False)
+        with self._lock:
+            self._data[key] = (value, time.time())
+            self._data.move_to_end(key)
+            if self.maxsize is not None:
+                while len(self._data) > self.maxsize:
+                    self._data.popitem(last=False)
 
     def expire(self, key):
-        item = self._data.get(key)
-        if item is not None:
-            self._data[key] = (item[0], 1.0)
+        with self._lock:
+            item = self._data.get(key)
+            if item is not None:
+                # 1.0 = unix epoch: always stale, regardless of ttl_s
+                self._data[key] = (item[0], 1.0)
 
     def clear(self):
-        self._data.clear()
+        with self._lock:
+            self._data.clear()
 
     def __contains__(self, key):
-        return key in self._data
+        with self._lock:
+            return key in self._data
 
     def __len__(self):
-        return len(self._data)
+        with self._lock:
+            return len(self._data)
 
 
 class LoadingGuard:
@@ -106,13 +129,19 @@ class BlobSource:
         self._guard = LoadingGuard()
 
     def ensure(self):
-        cached = self.cache.get(self.key)
-        if cached is not None:
-            return cached, False
+        entry = self.cache.get_entry(self.key)
+        if entry is not None:
+            return entry[0], False
         if not self._guard.enter(self.key):
             raise self._exc(f"{self.key} still loading, retry later")
         try:
             value = self._parse(self._fetch())
+            # cache.set INSIDE the guard (security review round 2): the old
+            # code released the guard before storing, so a second thread in
+            # that window re-loaded the same blob. A legitimate None from
+            # parse_fn is cached and returned — it no longer loops forever
+            # (get() could not distinguish a cached None from a miss).
+            self.cache.set(self.key, value)
         except Exception:
             old, _stale = self.cache.get_any(self.key)
             if old is not None:
@@ -120,7 +149,6 @@ class BlobSource:
             raise self._exc(f"{self.key} not loaded yet") from None
         finally:
             self._guard.exit(self.key)
-        self.cache.set(self.key, value)
         return value, False
 
     def peek(self):
