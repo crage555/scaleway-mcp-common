@@ -1333,12 +1333,13 @@ def test_401_challenge_survives_hostile_host_header_end_to_end(monkeypatch):
         health_info={},
     )
     assert r["statusCode"] == 401
-    challenge = r["headers"]["WWW-Authenticate"]
-    # well-formed quoted-string: exactly the realm + resource_metadata pairs
-    assert challenge.count('"') == 4
-    assert challenge.startswith('Bearer realm="mcp"')
-    assert "foo=" in challenge  # hostile content survives as harmless text
-    # and the JSON metadata document stays valid JSON regardless of Host
+    # security review round 3: the Host fails the hostname charset check,
+    # so the base URL is empty — the challenge degrades to the plain realm
+    # and never ships the attacker text at all (supersedes the byte-exact
+    # survival design of issue #50: that protection now sits one layer
+    # earlier, in _public_base_url).
+    assert r["headers"]["WWW-Authenticate"] == 'Bearer realm="mcp"'
+    # the PRM is unavailable with a broken-charset Host (like a missing one)
     r = mcp_handle(
         _event(
             method="GET",
@@ -1353,12 +1354,78 @@ def test_401_challenge_survives_hostile_host_header_end_to_end(monkeypatch):
         call_tool=lambda *a: None,
         health_info={},
     )
+    assert r["statusCode"] == 404
+
+
+def test_public_base_url_host_charset_validation(monkeypatch):
+    """Security review round 3: the client-controlled Host header lands in
+    publicly fetchable documents (PRM resource, server card remotes.url) —
+    only hostname-grammar characters pass; anything else behaves like a
+    missing Host. MCP_PUBLIC_BASE_URL stays the bypass (recommended)."""
+    from scw_mcp.gateway import _public_base_url
+
+    monkeypatch.delenv("MCP_PUBLIC_BASE_URL", raising=False)
+    ok = ["fn-123.functions.example.com", "EXAMPLE.COM:8080", "[2001:db8::1]:443"]
+    for host in ok:
+        assert _public_base_url({"headers": {"Host": host}}) == f"https://{host}"
+    bad = [
+        'x"; foo="bar',
+        "x\nEvil: 1",
+        "evil host",
+        "<script>",
+        "",
+    ]
+    for host in bad:
+        assert _public_base_url({"headers": {"Host": host}}) == ""
+    # and the server card: hostile Host -> no remotes
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.delenv("MCP_SERVER_CARD_NAME", raising=False)
+    monkeypatch.delenv("MCP_SERVER_DESCRIPTION", raising=False)
+    r = mcp_handle(
+        _event(
+            method="GET",
+            path="/server-card",
+            auth=False,
+            extra_headers={"Host": bad[0]},
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info={"name": "billing-mcp", "version": "1.2.0"},
+        call_tool=lambda *a: None,
+        health_info={},
+    )
     assert r["statusCode"] == 200
-    meta = json.loads(r["body"])  # JSON escaping handles any Host content
-    # exact match, not a substring check — the resource is deterministically
-    # "https://" + Host and must survive the hostile content byte-for-byte
-    # (CodeQL: incomplete URL substring sanitization on startswith)
-    assert meta["resource"] == f"https://{hostile}"
+    assert "remotes" not in json.loads(r["body"])
+
+
+def test_pagination_limit_is_capped(monkeypatch):
+    """Security review round 3: params.limit is clamped to MAX_PAGE_LIMIT —
+    a limit of 10**9 forced the full list (the validate_cap treatment for
+    client-controlled output sizes, now on the gateway pagination too)."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    from scw_mcp.gateway import MAX_PAGE_LIMIT
+
+    tools = [
+        {"name": f"t{i}", "description": "d", "inputSchema": {"type": "object"}}
+        for i in range(MAX_PAGE_LIMIT + 500)
+    ]
+    res = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list",
+                "params": {"limit": 10**9},
+            }
+        ),
+        tools=tools,
+    )
+    assert res["statusCode"] == 200
+    page = json.loads(res["body"])["result"]
+    assert len(page["tools"]) == MAX_PAGE_LIMIT
+    assert page["nextCursor"] == str(MAX_PAGE_LIMIT)
 
 
 def test_401_challenge_omits_resource_metadata_in_static_mode(monkeypatch):
