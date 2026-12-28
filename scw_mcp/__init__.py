@@ -13,7 +13,8 @@ Module layout:
              get_with_retry (bounded retry for idempotent GETs),
              install_hardened_opener (explicit global opt-in),
              request (generic request core with pluggable retry policies,
-             issue #97) + retry_after_pacing / idempotent_retry policies
+             issue #97) + retry_after_pacing / idempotent_retry policies,
+             request_json (GET + params + Bearer + JSON decode over the core)
 - validate:  env/env_int/parse_limit/validate_limit_offset/validate_cap/
              wrap_result/jsonrpc_error/cors_preflight/normalize_cve
 - audit:     audit_log (no token reference)
@@ -58,6 +59,7 @@ from .http_client import (
     idempotent_retry,
     install_hardened_opener,
     request,
+    request_json,
     retry_after_pacing,
 )
 from .ratelimit import (
@@ -121,6 +123,7 @@ __all__ = [
     "rate_limit_hit",
     "register_blob_source",
     "request",
+    "request_json",
     "reset_readiness_cache",
     "retry_after_pacing",
     "unauthorized",

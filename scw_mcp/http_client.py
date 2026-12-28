@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import http.client
 import io
+import json
 import secrets
 import ssl
 import typing
@@ -335,6 +336,45 @@ def request(
                 # keeps its origin chain.
                 raise mapped from exc
             time.sleep(decision.retry_after_s)
+
+
+def request_json(
+    url,
+    *,
+    timeout_s,
+    params=None,
+    bearer_token=None,
+    headers=None,
+    retry_policy=retry_after_pacing,
+    error_mapper=None,
+):
+    """GET + query params + Bearer + JSON decode over request() — the thin
+    wrapper for JSON backends (issue #97; observability #44 phase 2).
+
+    Deliberately GET-only (YAGNI decision, issue #97): a POST need gets
+    its own wrapper function later — additive, never a breaking change.
+    `bearer_token` sets the Authorization header and is NEVER logged
+    (secret hygiene: status may travel, token values never). A 200 body
+    that is not valid JSON raises the raw json.JSONDecodeError (issue #97
+    decision 4) — a ValueError subclass: with value_error_as_result=True
+    it surfaces as an isError tool result, otherwise as a generic 500;
+    consumers may catch or map it themselves. Default retry_policy is
+    retry_after_pacing (one Retry-After-paced retry on 429, then the
+    second 429 propagates to the consumer); error_mapper maps exceptions
+    BEFORE the policy sees them."""
+    req_headers = dict(headers) if headers else {}
+    if bearer_token is not None:
+        req_headers.setdefault("Authorization", f"Bearer {bearer_token}")
+    _status, _headers, body = request(
+        "GET",
+        url,
+        timeout_s=timeout_s,
+        params=params,
+        headers=req_headers,
+        retry_policy=retry_policy,
+        error_mapper=error_mapper,
+    )
+    return json.loads(body)
 
 
 def get_with_retry(url, timeout_s, headers=None, attempts=2, backoff_s=0.5):

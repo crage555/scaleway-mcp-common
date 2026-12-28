@@ -4,6 +4,7 @@ The policy contract (issue #97 comments): policies are pure functions of
 (attempt, method, mapped_exc) -> RetryDecision | None, offline-testable
 without any network — the outcome is just an exception object."""
 
+import json
 import logging
 import urllib.error
 
@@ -14,6 +15,7 @@ from scw_mcp import (
     get_with_retry,
     idempotent_retry,
     request,
+    request_json,
     retry_after_pacing,
 )
 from scw_mcp import http_client as http_mod
@@ -313,3 +315,99 @@ def test_get_with_retry_delegates_to_request_core(monkeypatch):
     assert decision is not None
     assert seen["policy"](3, "GET", _http_error(503)) is None  # max_attempts=3
     assert seen["policy"](1, "GET", _http_error(429)) is None  # never 429
+
+
+# --- request_json (issue #97, PR 2) ----------------------------------------
+
+
+def test_request_json_delegates_to_request_core(monkeypatch):
+    """Anti-duplication gate: request_json goes through request() — no
+    independent HTTP path in the wrapper."""
+    seen = {}
+
+    def fake_request(
+        method,
+        url,
+        *,
+        timeout_s,
+        params=None,
+        headers=None,
+        retry_policy=None,
+        error_mapper=None,
+    ):
+        seen.update(
+            method=method,
+            url=url,
+            timeout_s=timeout_s,
+            params=params,
+            headers=headers,
+            policy=retry_policy,
+        )
+        return 200, {"Content-Type": "application/json"}, b'{"rows": []}'
+
+    monkeypatch.setattr(http_mod, "request", fake_request)
+    result = request_json(
+        "https://api.example.com/v1/query",
+        timeout_s=9,
+        params={"q": "up"},
+        bearer_token="tok-123",
+    )
+    assert result == {"rows": []}
+    assert seen["method"] == "GET"
+    assert seen["url"] == "https://api.example.com/v1/query"
+    assert seen["timeout_s"] == 9
+    assert seen["params"] == {"q": "up"}
+    assert seen["headers"]["Authorization"] == "Bearer tok-123"
+    # default policy is the observability pacing
+    assert seen["policy"] is retry_after_pacing
+
+
+def test_request_json_bearer_token_optional_and_headers_preserved(monkeypatch):
+    seen = {}
+
+    def fake_request(method, url, **kw):
+        seen["headers"] = kw.get("headers")
+        return 200, {}, b'"ok"'
+
+    monkeypatch.setattr(http_mod, "request", fake_request)
+    # no bearer_token -> no Authorization header
+    request_json("https://x/y", timeout_s=5)
+    assert "Authorization" not in seen["headers"]
+    # consumer headers survive; bearer_token never overrides an explicit
+    # Authorization
+    request_json(
+        "https://x/y",
+        timeout_s=5,
+        headers={"X-Custom": "1", "Authorization": "Basic abc"},
+        bearer_token="tok",
+    )
+    assert seen["headers"]["X-Custom"] == "1"
+    assert seen["headers"]["Authorization"] == "Basic abc"
+
+
+def test_request_json_non_json_body_raises_raw_decode_error(monkeypatch):
+    """Issue #97 decision 4: a 200 HTML error page from the edge surfaces
+    as the raw json.JSONDecodeError — a ValueError subclass (isError tool
+    result with value_error_as_result=True, generic 500 otherwise);
+    consumers may catch or map it themselves."""
+    monkeypatch.setattr(
+        http_mod, "request", lambda *a, **k: (200, {}, b"<html>oops</html>")
+    )
+    with pytest.raises(json.JSONDecodeError):
+        request_json("https://x/y", timeout_s=5)
+
+
+def test_request_json_error_mapper_passes_through(monkeypatch):
+    class BackendGone(RuntimeError):
+        pass
+
+    def fake_request(method, url, **kw):
+        raise kw["error_mapper"](_http_error(404))
+
+    monkeypatch.setattr(http_mod, "request", fake_request)
+    with pytest.raises(BackendGone):
+        request_json(
+            "https://x/y",
+            timeout_s=5,
+            error_mapper=lambda exc: BackendGone(f"gone ({exc.code})"),
+        )
