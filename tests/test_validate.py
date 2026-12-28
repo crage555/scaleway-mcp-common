@@ -109,3 +109,24 @@ def test_cors_preflight_has_no_acao():
     assert resp["statusCode"] == 200
     assert "Access-Control-Allow-Origin" not in resp["headers"]
     assert "POST" in resp["headers"]["Access-Control-Allow-Methods"]
+
+
+def test_wrap_result_is_compact_single_line():
+    """Security review round 2: the envelope travels as MCP text content to
+    LLM clients — indent=2 was pure token overhead; the JSON stays
+    semantically identical (a parsed dict is byte-equal after re-dump)."""
+    import json as _json
+
+    text = wrap_result(
+        [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}],
+        limit=10,
+        meta={"source": "x"},
+        offset=0,
+        total=2,
+    )
+    assert "\n" not in text
+    parsed = _json.loads(text)
+    assert parsed["total"] == 2
+    assert parsed["results"][1]["name"] == "b"
+    assert parsed["filters"] == {"source": "x"}
+    assert parsed["truncated"] is False

@@ -114,6 +114,31 @@ def test_audit_log_escapes_control_characters():
     assert "\x00" not in msg and "\x1b" not in msg and "\x7f" not in msg
 
 
+def test_audit_log_request_id_sanitized_and_capped():
+    """Security review round 2: the request id is client-controlled (JSON-RPC
+    id) and was the last unsanitized channel — a CR/LF id forged additional
+    AUDIT lines (the exact attack closed for tool/error earlier), and a
+    non-scalar id stringified to unbounded length."""
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log(
+            "t",
+            True,
+            request_id="1\nAUDIT 2026-01-01 tool=forged ok=True id=999",
+        )
+        audit_log("t", True, request_id={"k": "v" * 500})
+    finally:
+        _log.removeHandler(cap)
+    assert len(cap.messages) == 2
+    msg = cap.messages[0]
+    assert "\n" not in msg and "\r" not in msg
+    assert "\\nAUDIT 2026-01-01" in msg
+    assert "forged" in msg  # forensic content survives, escaped
+    msg2 = cap.messages[1]
+    assert len(msg2) < 200  # the dict id is capped, no unbounded str()
+
+
 def test_hash_args_is_stable_for_sets():
     """Security review round 2: set iteration order is not defined — the
     fingerprint must be identical for the same set built in different

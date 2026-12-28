@@ -68,7 +68,12 @@ def unauthorized(resource_metadata: str | None = None) -> dict:
     characters would break the quoted-string of the challenge."""
     challenge = 'Bearer realm="mcp"'
     if resource_metadata:
+        # structural characters (quotes, backslash - issue #50) AND control
+        # characters (CR/LF, security review round 2) are stripped: the value
+        # can originate from the client-controlled Host header, and a CR/LF
+        # would forge additional header lines in the challenge.
         safe = str(resource_metadata).replace('"', "").replace("\\", "")
+        safe = "".join(c for c in safe if ord(c) >= 32 and ord(c) != 127)
         challenge += f', resource_metadata="{safe}"'
     return {
         "statusCode": 401,
