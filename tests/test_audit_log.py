@@ -149,3 +149,34 @@ def test_hash_args_is_stable_for_sets():
     b = {"z", "y", "x"}
     assert _hash({"tags": a}) == _hash({"tags": b})
     assert _hash({"f": frozenset(a)}) == _hash({"f": frozenset(b)})
+
+
+def test_audit_handler_survives_module_reload():
+    """Security review round 3: importlib.reload re-executes the module
+    setup — without the double-registration guard every reload attached
+    another stream handler and each AUDIT line appeared twice."""
+    import importlib
+
+    import scw_mcp.audit as audit_mod
+
+    def audit_handlers():
+        # sentinel-based like the guard itself: pytest attaches its own
+        # LogCaptureHandler stream handlers to this logger, a type-based
+        # count would include them
+        return [
+            h for h in audit_mod._log.handlers if getattr(h, "scw_mcp_audit", False)
+        ]
+
+    before = len(audit_handlers())
+    importlib.reload(audit_mod)
+    after = len(audit_handlers())
+    assert after == before == 1
+
+    cap = _Capture()
+    audit_mod._log.addHandler(cap)
+    try:
+        audit_mod.audit_log("t", True)
+    finally:
+        audit_mod._log.removeHandler(cap)
+        importlib.reload(audit_mod)  # restore the module for later tests
+    assert len(cap.messages) == 1

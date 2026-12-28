@@ -22,7 +22,15 @@ import re
 _log = logging.getLogger(__name__)
 _log.setLevel(logging.INFO)
 _audit_handler = logging.StreamHandler()
-_log.addHandler(_audit_handler)
+# sentinel-based double-registration guard (security review round 3):
+# importlib.reload re-executes this module; without the check every reload
+# attached another handler and each AUDIT line appeared twice in Cockpit.
+# Identity via attribute, NOT via isinstance(StreamHandler) — hosts and
+# test frameworks (pytest's LogCaptureHandler) attach their own stream
+# handlers to this logger, which would suppress the real one.
+_audit_handler.scw_mcp_audit = True  # type: ignore[attr-defined]
+if not any(getattr(h, "scw_mcp_audit", False) for h in _log.handlers):
+    _log.addHandler(_audit_handler)
 _log.propagate = False
 
 
