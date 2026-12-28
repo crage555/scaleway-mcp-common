@@ -152,18 +152,39 @@ def _paginate(items: list, params: dict, request_id, key: str):
     return result, None
 
 
+_JSON_SAFE_TYPES = (bool, int, float, str, type(None))
+
+
+def _json_safe(value):
+    """Recursively reduce a readiness payload to JSON-serializable
+    primitives. Non-JSON types (datetime, Decimal, sets from a backend
+    ping) are stringified, non-string dict keys too — /health is the
+    monitoring endpoint and must answer JSON, never crash with a raw
+    platform 500 (issue #48 + security review round 3: json.dumps on an
+    unserializable value raised TypeError OUTSIDE the try block)."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, _JSON_SAFE_TYPES):
+        return value
+    return str(value)
+
+
 def _health_response(health_info: dict, readiness: Callable[[], dict] | None) -> dict:
     """GET /health: status stays "healthy"/"degraded" (backwards compatible),
     plus a "ready" flag and any extra fields from the optional readiness
     callback (e.g. {"blob_loaded": True}). Not ready -> HTTP 503.
     A raising readiness callback (backend ping down, consumer bug) degrades
-    to ready=False — /health is the monitoring endpoint and must answer
-    JSON, never crash with a raw platform 500 (issue #48)."""
+    to ready=False — and a non-JSON-serializable callback value (datetime,
+    Decimal) is stringified instead of crashing json.dumps — /health is the
+    monitoring endpoint and must answer JSON, never crash with a raw
+    platform 500 (issue #48)."""
     extra: dict = {}
     ready = True
     if readiness is not None:
         try:
-            extra = dict(readiness())
+            extra = _json_safe(dict(readiness()))
             ready = bool(extra.pop("ready", True))
         except Exception as exc:
             _log.warning(
