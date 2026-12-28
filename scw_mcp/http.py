@@ -1,4 +1,5 @@
-"""HTTP helpers: hardened opener (TLS 1.2+, same-origin redirect protection),
+"""HTTP helpers: hardened opener (TLS 1.2+, same-origin + same-scheme redirect
+protection),
 simple URL fetch with retry, bounded retry for idempotent GETs (issue #41),
 and a keep-alive session for multi-request flows (issue #35). stdlib only.
 
@@ -18,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "scw-mcp/1.0"
+USER_AGENT = "scw-mcp/2.2.1"
 
 # Transient HTTP statuses worth a retry (issue #41): 501 Not Implemented and
 # 505 HTTP Version Not Supported are permanent; 429 is deliberately NOT
@@ -40,10 +41,10 @@ class SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         headers: object,
         newurl: str,
     ) -> object:
-        if (
-            urllib.parse.urlsplit(newurl).netloc
-            != urllib.parse.urlsplit(req.full_url).netloc
-        ):
+        new = urllib.parse.urlsplit(newurl)
+        old = urllib.parse.urlsplit(req.full_url)
+        if new.netloc != old.netloc or new.scheme != old.scheme:
+            # same host but https -> http is a plaintext downgrade - rejected
             raise RuntimeError("Redirect to foreign origin rejected: " + newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -57,18 +58,28 @@ OPENER: urllib.request.OpenerDirector = urllib.request.build_opener(
     SameOriginRedirectHandler(),
     urllib.request.HTTPSHandler(context=TLS_CONTEXT),
 )
-# urlopen() should use the same-origin redirect protection (installed per function process)
-urllib.request.install_opener(OPENER)
+# The opener is used EXPLICITLY (http_open) instead of globally installed:
+# install_opener on module import changed urlopen() behavior for the whole
+# function process, including consumer code that never opted in. Consumers
+# calling urllib.request.urlopen() themselves now get the stdlib default
+# opener — they must use http_open (or OPENER.open) for the hardened path.
 
 
 def http_open(url, timeout_s, data=None, headers=None):
     """One HTTP request via urllib with the shared User-Agent. Returns the open
-    response object (caller closes it); `data` makes it a POST."""
+    response object (caller closes it); `data` makes it a POST.
+
+    Central scheme choke point (security review round 2): only http/https
+    with a netloc are accepted — file://, ftp:// etc. are rejected here for
+    http_open, fetch_urls and get_with_retry alike."""
+    split = urllib.parse.urlsplit(str(url))
+    if split.scheme not in ("http", "https") or not split.netloc:
+        raise ValueError(f"only absolute http(s) URLs are supported: {url!r}")
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=data, headers=req_headers)
-    return urllib.request.urlopen(req, timeout=timeout_s)
+    return OPENER.open(req, timeout=timeout_s)
 
 
 def fetch_urls(urls, timeout_s, attempts=1, backoff_s=0.0, decode=False):
