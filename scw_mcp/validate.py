@@ -98,7 +98,9 @@ def wrap_result(
 ) -> str:
     """Uniform response envelope: {total, [offset], truncated, results,
     [filters], [warnings]}. offset=None -> no offset field (DAV reader);
-    imap-read always passes offset (pagination)."""
+    imap-read always passes offset (pagination). Compact JSON (no indent,
+    security review round 2): the envelope travels as MCP text content to
+    LLM clients — newlines and indentation were pure token overhead."""
     off = offset or 0
     if total is None:
         total = len(result)
@@ -111,7 +113,7 @@ def wrap_result(
         out["filters"] = meta
     if warnings:
         out["warnings"] = warnings
-    return json.dumps(out, ensure_ascii=False, indent=2)
+    return json.dumps(out, ensure_ascii=False)
 
 
 def json_headers(extra: dict | None = None) -> dict:

@@ -1558,3 +1558,85 @@ def test_unknown_well_known_gets_answer_404_not_401(monkeypatch):
         health_info={},
     )
     assert r["statusCode"] == 401
+
+
+def test_tools_call_params_null_is_jsonrpc_error_not_500():
+    """Security review round 2: tools/call used body.get("params", {}) — an
+    explicit "params": null slipped past the default and crashed with an
+    AttributeError -> HTTP 500 instead of a JSON-RPC -32602 error."""
+    resp = _call(
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": None})
+    )
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["error"]["code"] == -32602
+
+
+def test_unavailable_non_runtime_error_does_not_leak_details():
+    """SAS-10 on the 503 path: RuntimeError subclasses (BackendUnavailable)
+    keep their author-clean message; a declared OSError/ConnectionError in
+    unavailable_exceptions must not leak hosts/paths via str(e)."""
+
+    def call_tool(name, args, event):
+        raise OSError("http://internal-host:8080/secret/path")
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ping_tool"},
+        }
+    )
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+        unavailable_exceptions=(OSError,),
+    )
+    assert resp["statusCode"] == 503
+    message = json.loads(resp["body"])["error"]["message"]
+    assert "internal-host" not in message
+    assert "OSError" in message
+
+
+def test_public_base_url_accepts_lowercase_host_header(monkeypatch):
+    """Security review round 2: _public_base_url read headers case-sensitively
+    ("Host") — a lowercase "host" header (the package convention everywhere
+    else) left the base URL empty: server card without remotes, PRM 404,
+    challenge without resource_metadata."""
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.delenv("MCP_PUBLIC_BASE_URL", raising=False)
+    monkeypatch.delenv("MCP_SERVER_CARD_NAME", raising=False)
+    monkeypatch.delenv("MCP_SERVER_DESCRIPTION", raising=False)
+    r = mcp_handle(
+        _event(
+            method="GET",
+            path="/server-card",
+            auth=False,
+            extra_headers={"host": "fn-123.functions.example.com"},
+        ),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info={"name": "billing-mcp", "version": "1.2.0"},
+        call_tool=lambda *a: None,
+        health_info={},
+    )
+    assert r["statusCode"] == 200
+    card = json.loads(r["body"])
+    assert card["remotes"][0]["url"] == "https://fn-123.functions.example.com"
+
+
+def test_401_challenge_strips_crlf_from_resource_metadata(monkeypatch):
+    """Security review round 2 (defense in depth for issue #50): CR/LF in the
+    client-controlled Host must not forge header lines in the challenge."""
+    from scw_mcp import unauthorized as _unauthorized
+
+    r = _unauthorized(resource_metadata="https://h.example.com/x\r\nEvil-Header: 1\n")
+    challenge = r["headers"]["WWW-Authenticate"]
+    assert "\r" not in challenge and "\n" not in challenge
+    assert "Evil-Header" in challenge  # survives as harmless text
