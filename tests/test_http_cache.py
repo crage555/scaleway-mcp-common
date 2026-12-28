@@ -386,3 +386,77 @@ def test_loading_guard_lock_guarded_and_thread_safe():
     for t in threads:
         t.join()
     assert sum(wins) == 1  # exactly one True
+
+
+def test_no_global_opener_install_on_import():
+    """Security review round 2: importing scw_mcp.http must not change
+    urllib.request.urlopen() process-wide — install_opener mutated global
+    state for consumer code that never opted in. The hardened path is
+    explicit: http_open / OPENER.open."""
+    import urllib.request
+
+    assert urllib.request._opener is None
+
+
+def test_redirect_downgrade_https_to_http_rejected():
+    """Security review round 2: the redirect handler compared only the
+    netloc — https -> http on the same host silently downgraded the
+    connection to plaintext."""
+    from scw_mcp.http import SameOriginRedirectHandler
+
+    handler = SameOriginRedirectHandler()
+
+    class _Req:
+        full_url = "https://api.example.com/v1"
+
+    try:
+        handler.redirect_request(
+            _Req(), None, 301, "Moved", {}, "http://api.example.com/v1"
+        )
+    except RuntimeError as exc:
+        assert "foreign origin" in str(exc)
+    else:
+        raise AssertionError("https->http downgrade was not rejected")
+
+    # same origin AND same scheme stays allowed (delegates to urllib's
+    # redirect handling — a real Request, since super() needs get_method)
+    import urllib.request
+
+    req = urllib.request.Request("https://api.example.com/v1")
+    result = handler.redirect_request(
+        req, None, 302, "Found", {}, "https://api.example.com/v2"
+    )
+    assert result.full_url == "https://api.example.com/v2"
+
+
+def test_scheme_allowlist_blocks_non_http_schemes():
+    """Security review round 2: http_open is the choke point — file:// and
+    ftp:// must be rejected for http_open, fetch_urls and get_with_retry
+    alike (only fetch_many validated schemes before)."""
+    import pytest
+
+    from scw_mcp.http import fetch_urls, get_with_retry, http_open
+
+    bad_urls = [
+        "file:///etc/passwd",
+        "ftp://example.com/file",
+        "gopher://example.com",
+        "not-a-url",
+        "/relative/path",
+    ]
+    for url in bad_urls:
+        with pytest.raises(ValueError):
+            http_open(url, 1)
+        with pytest.raises(ValueError):
+            fetch_urls([url], 1)
+        with pytest.raises(ValueError):
+            get_with_retry(url, 1, attempts=1)
+
+
+def test_user_agent_matches_current_release():
+    """Security review round 2: the User-Agent was still scw-mcp/1.0 while
+    the package is at v2.2.1 — the release-alignment PRs must keep it in
+    sync (valuable for debugging in Scaleway logs)."""
+    from scw_mcp.http import USER_AGENT
+
+    assert USER_AGENT == "scw-mcp/2.2.1"
