@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "scw-mcp/2.3.0"
+USER_AGENT = "scw-mcp/2.4.0"
 
 # Transient HTTP statuses worth a retry (issue #41): 501 Not Implemented and
 # 505 HTTP Version Not Supported are permanent; 429 is deliberately NOT
