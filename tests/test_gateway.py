@@ -5,6 +5,7 @@ import base64
 import json
 
 
+import scw_mcp.gateway as gateway
 from scw_mcp import SourceUnavailable, make_handle, mcp_handle
 from scw_mcp.gateway import (
     DEFAULT_PROTOCOL_VERSION,
@@ -1413,6 +1414,20 @@ def test_deeply_nested_json_is_400_not_500():
     resp = _call("[" * 20000 + "]" * 20000)
     assert resp["statusCode"] == 400
     assert json.loads(resp["body"])["error"]["code"] == -32700
+
+
+def test_deep_nesting_is_rejected_before_json_load(monkeypatch):
+    original_loads = json.loads
+
+    def fail_if_called(_text):
+        raise AssertionError("json.loads called on excessively nested input")
+
+    monkeypatch.setattr(gateway.json, "loads", fail_if_called)
+    resp = _call("[" * (MAX_JSON_DEPTH + 1) + "]" * (MAX_JSON_DEPTH + 1))
+
+    monkeypatch.setattr(gateway.json, "loads", original_loads)
+    assert resp["statusCode"] == 400
+    assert original_loads(resp["body"])["error"]["code"] == -32700
 
 
 def test_json_depth_cap_is_interpreter_independent():
