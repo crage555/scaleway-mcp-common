@@ -19,8 +19,16 @@ from scw_mcp import http_client as http_mod
 def test_same_origin_redirect_handler_blocks_cross_origin():
     handler = SameOriginRedirectHandler()
     req = urllib.request.Request("https://dav.example.com/cal/")
-    with pytest.raises(RuntimeError, match="foreign origin"):
-        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/x")
+    with pytest.raises(RuntimeError, match="foreign origin") as exc:
+        handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {},
+            "https://evil.example/x?token=secret-token",
+        )
+    assert "secret-token" not in str(exc.value)
     # same origin is allowed
     assert (
         handler.redirect_request(
