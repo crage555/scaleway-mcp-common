@@ -486,11 +486,7 @@ def test_unhandled_exception_log_has_no_sensitive_message_or_traceback(caplog):
     )
 
     assert resp["statusCode"] == 500
-    records = [
-        r.getMessage()
-        for r in caplog.records
-        if r.name == "scw_mcp.gateway"
-    ]
+    records = [r.getMessage() for r in caplog.records if r.name == "scw_mcp.gateway"]
     assert records == [
         "Unhandled exception in mcp_handle (type=RuntimeError)",
     ]
