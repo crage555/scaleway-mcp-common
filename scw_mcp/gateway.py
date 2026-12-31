@@ -238,6 +238,35 @@ def _json_depth(value) -> int:
     return max_depth
 
 
+def _json_raw_nesting_exceeds(text: str, limit: int) -> bool:
+    """Check structural JSON nesting without building a Python object graph."""
+    depth = 0
+    max_depth = 0
+    in_string = False
+    escaped = False
+
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            max_depth = max(max_depth, depth)
+            if max_depth > limit:
+                return True
+        elif char in "]}":
+            depth = max(depth - 1, 0)
+
+    return False
+
+
 def _json_safe(value):
     """Recursively reduce a readiness payload to JSON-serializable
     primitives. Non-JSON types (datetime, Decimal, sets from a backend
@@ -1015,7 +1044,10 @@ def mcp_handle(
             try:
                 # Scaleway usually delivers the body as a string; with
                 # isBase64Encoded it is base64-encoded.
-                body = json.loads(_decode_body(event))
+                raw_body = _decode_body(event)
+                if _json_raw_nesting_exceeds(raw_body, MAX_JSON_DEPTH):
+                    return jsonrpc_error(None, -32700, "Parse error", status=400)
+                body = json.loads(raw_body)
             except (ValueError, RecursionError):
                 # RecursionError on deeply nested JSON is also a client
                 # error (400), not a 500. Python < 3.14 only — 3.14 parses

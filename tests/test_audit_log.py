@@ -107,7 +107,7 @@ def test_audit_log_forging_resistance():
     msg = cap.messages[0]
     assert "\n" not in msg and "\r" not in msg
     # the forged content survives as escaped literal text (forensics intact)
-    assert "\\nAUDIT 2026-01-01" in msg
+    assert "\\nAUDIT" in msg
     assert "\\nINFO:scw_mcp.gateway:" in msg
 
 
@@ -144,10 +144,24 @@ def test_audit_log_request_id_sanitized_and_capped():
     assert len(cap.messages) == 2
     msg = cap.messages[0]
     assert "\n" not in msg and "\r" not in msg
-    assert "\\nAUDIT 2026-01-01" in msg
+    assert "\\nAUDIT" in msg
     assert "forged" in msg  # forensic content survives, escaped
     msg2 = cap.messages[1]
     assert len(msg2) < 200  # the dict id is capped, no unbounded str()
+
+
+def test_audit_log_request_id_neutralizes_kv_delimiters():
+    """Client-controlled ids must not inject extra key=value fields."""
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log("t", True, request_id="1 ok=False tool=other")
+    finally:
+        _log.removeHandler(cap)
+    msg = cap.messages[0]
+    assert "id=1\\x20ok\\x3dFalse\\x20tool\\x3dother" in msg
+    assert " ok=False " not in msg
+    assert " tool=other" not in msg
 
 
 def test_hash_args_is_stable_for_sets():
