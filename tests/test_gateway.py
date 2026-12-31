@@ -1178,6 +1178,64 @@ def test_health_readiness_raising_degrades_not_crashes(monkeypatch):
     assert json.loads(r["body"])["ready"] is False
 
 
+def test_health_readiness_probe_throttled(monkeypatch):
+    """CWE-770 (code scanning review): /health is exempt from the pre-auth
+    rate limit (issue #33), so the readiness callback — which may probe a
+    backend — gets its own per-callback throttle: at most one probe per
+    HEALTH_PROBE_MIN_INTERVAL_S (default 10s), cached result in between;
+    0 restores probe-every-call behavior."""
+    from scw_mcp import gateway as gateway_mod
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.delenv("HEALTH_PROBE_MIN_INTERVAL_S", raising=False)
+    calls = []
+
+    def readiness():
+        calls.append(1)
+        return {"ready": True, "probe": len(calls)}
+
+    def call():
+        r = mcp_handle(
+            _event(method="GET", path="/health", auth=False),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={"fn": "test"},
+            readiness=readiness,
+        )
+        assert r["statusCode"] == 200
+        return json.loads(r["body"])
+
+    try:
+        # unauthenticated flood: 50 /health hits within the interval ->
+        # exactly one backend probe, the rest served from the cache
+        for _ in range(50):
+            body = call()
+        assert len(calls) == 1
+        assert body["probe"] == 1
+        # past the interval: probe runs again
+        real_monotonic = gateway_mod.time.monotonic
+        monkeypatch.setattr(
+            gateway_mod.time, "monotonic", lambda: real_monotonic() + 11
+        )
+        body = call()
+        assert len(calls) == 2
+        assert body["probe"] == 2
+        # HEALTH_PROBE_MIN_INTERVAL_S=0 -> probe on every call (opt-out)
+        monkeypatch.setenv("HEALTH_PROBE_MIN_INTERVAL_S", "0")
+        monkeypatch.setattr(gateway_mod.time, "monotonic", real_monotonic)
+        call()
+        call()
+        assert len(calls) == 4
+    finally:
+        monkeypatch.setattr(gateway_mod.time, "monotonic", real_monotonic)
+        with gateway_mod._READINESS_LOCK:
+            gateway_mod._READINESS_STATE.clear()
+
+
 def test_pagination_tools_list(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
