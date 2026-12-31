@@ -586,7 +586,7 @@ def test_rate_limit_429(monkeypatch):
     assert resp["headers"]["Retry-After"] == "60"
 
 
-def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
+def test_preauth_ip_limit_429_before_auth_and_health(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "2")
     monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
     monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
@@ -610,8 +610,8 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
     assert resp["statusCode"] == 429
     assert resp["headers"]["Retry-After"] == "60"
     assert json.loads(resp["body"])["error"]["code"] == -32000
-    # /health stays reachable despite a full pre-auth bucket (public monitoring)
-    assert call(method="GET", path="/health", auth=False)["statusCode"] == 200
+    # /health is also protected despite a full pre-auth bucket (public monitoring)
+    assert call(method="GET", path="/health", auth=False)["statusCode"] == 429
     # .well-known metadata is public but NOT exempt from the pre-auth limit
     r = call(method="GET", path="/.well-known/oauth-protected-resource", auth=False)
     assert r["statusCode"] == 429
@@ -645,6 +645,43 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
         )["statusCode"]
         == 401
     )
+
+
+def test_health_readiness_callback_runs_only_after_both_limits(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    monkeypatch.setenv("HEALTH_PROBE_MIN_INTERVAL_S", "0")
+    calls = []
+
+    def readiness():
+        calls.append(1)
+        return {"ready": True}
+
+    def call(auth):
+        return mcp_handle(
+            _event(method="GET", path="/health", auth=auth),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+            readiness=readiness,
+        )
+
+    # Public health is limited before its callback.
+    assert call(auth=False)["statusCode"] == 200
+    assert call(auth=False)["statusCode"] == 429
+    assert len(calls) == 1
+
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    # Valid-auth health is also limited by the per-token bucket before the callback.
+    assert call(auth=True)["statusCode"] == 200
+    assert call(auth=True)["statusCode"] == 429
+    assert len(calls) == 2
 
 
 def test_429_preauth_and_token_carry_data_retry_after(monkeypatch):
@@ -1299,9 +1336,9 @@ def test_health_readiness_raising_degrades_not_crashes(monkeypatch):
 
 
 def test_health_readiness_probe_throttled(monkeypatch):
-    """CWE-770 (code scanning review): /health is exempt from the pre-auth
-    rate limit (issue #33), so the readiness callback — which may probe a
-    backend — gets its own per-callback throttle: at most one probe per
+    """CWE-770 (code scanning review): /health is behind the pre-auth
+    and post-auth limits, and the readiness callback — which may probe a
+    backend — also gets its own per-callback throttle: at most one probe per
     HEALTH_PROBE_MIN_INTERVAL_S (default 10s), cached result in between;
     0 restores probe-every-call behavior."""
     from scw_mcp import gateway as gateway_mod
