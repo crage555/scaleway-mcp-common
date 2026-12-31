@@ -1023,11 +1023,7 @@ def mcp_handle(
                 # arbitrarily deep without raising, hence the explicit
                 # depth cap below.
                 return jsonrpc_error(None, -32700, "Parse error", status=400)
-            if _json_depth(body) > MAX_JSON_DEPTH:
-                return jsonrpc_error(None, -32700, "Parse error", status=400)
             if isinstance(body, list):
-                # JSON-RPC batch: empty list is invalid, notifications
-                # (without id) are omitted from the response (RFC 8259/JSON-RPC)
                 if not body:
                     return jsonrpc_error(None, -32600, "Invalid request", status=400)
                 if len(body) > MAX_BATCH_ITEMS:
@@ -1037,6 +1033,11 @@ def mcp_handle(
                         f"Batch too large (max {MAX_BATCH_ITEMS} items)",
                         status=400,
                     )
+            if _json_depth(body) > MAX_JSON_DEPTH:
+                return jsonrpc_error(None, -32700, "Parse error", status=400)
+            if isinstance(body, list):
+                # JSON-RPC batch: notifications (without id) are omitted from
+                # the response (RFC 8259/JSON-RPC)
                 responses = []
                 for item in body:
                     if isinstance(item, dict) and item.get("method") == "initialize":

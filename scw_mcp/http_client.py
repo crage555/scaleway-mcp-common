@@ -48,7 +48,7 @@ class SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         old = urllib.parse.urlsplit(req.full_url)
         if new.netloc != old.netloc or new.scheme != old.scheme:
             # same host but https -> http is a plaintext downgrade - rejected
-            raise RuntimeError("Redirect to foreign origin rejected: " + newurl)
+            raise RuntimeError("Redirect to foreign origin rejected")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
