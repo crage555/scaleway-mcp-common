@@ -2320,3 +2320,59 @@ def test_list_success_is_audited_with_duration():
         assert "dur_ms=" in audited[0]
     finally:
         _log.removeHandler(cap)
+
+
+def test_resource_read_audit_label_does_not_include_uri():
+    import logging
+
+    from scw_mcp.audit import _log
+
+    class _Capture(logging.Handler):
+        def __init__(self):
+            super().__init__(level=logging.INFO)
+            self.messages = []
+
+        def emit(self, record):
+            self.messages.append(record.getMessage())
+
+    secret_uri = "secret://tenant/private-token?account=hidden"
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        success_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "resources/read",
+                "params": {"uri": secret_uri},
+            }
+        )
+        success = _rpc(
+            _call(
+                success_body,
+                read_resource=lambda uri: {"uri": uri, "text": "hi"},
+            )
+        )
+        assert success["result"]["contents"][0]["text"] == "hi"
+
+        failure_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": {"uri": secret_uri},
+            }
+        )
+
+        def fail_read(uri):
+            raise RuntimeError("author-controlled failure")
+
+        _rpc(_call(failure_body, read_resource=fail_read))
+        audited = [m for m in cap.messages if "resources/read" in m]
+        assert len(audited) == 2
+        assert all(secret_uri not in message for message in audited)
+        assert all("private-token" not in message for message in audited)
+        assert "ok=True" in audited[0]
+        assert "ok=False" in audited[1]
+    finally:
+        _log.removeHandler(cap)

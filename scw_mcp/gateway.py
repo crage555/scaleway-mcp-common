@@ -689,7 +689,7 @@ def _dispatch(
             res = read_resource(uri) if read_resource else None
         except unavailable_exceptions as e:
             _audit(
-                f"resources/read {uri[:60]}",
+                "resources/read",
                 ok=False,
                 error=_audit_error(e),
                 started=started,
@@ -703,7 +703,7 @@ def _dispatch(
             }
         except tool_error_classes as e:
             _audit(
-                f"resources/read {uri[:60]}",
+                "resources/read",
                 ok=False,
                 error=_audit_error(e),
                 started=started,
@@ -723,7 +723,7 @@ def _dispatch(
                     "message": f"Resource not found: {uri[:120]}",
                 },
             }
-        _audit(f"resources/read {uri[:60]}", ok=True, started=started)
+        _audit("resources/read", ok=True, started=started)
         return {
             "jsonrpc": "2.0",
             "id": request_id,
