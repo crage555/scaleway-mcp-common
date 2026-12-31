@@ -28,10 +28,12 @@ Behavior:
   supported one (default 2025-11-25).
 - POST requests with an MCP-Protocol-Version header are checked: unsupported
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
-- POST cross-origin browser requests are rejected (403, CWE-346): an Origin
-  header must match the MCP_ALLOWED_ORIGINS allowlist (empty -> reject all)
-  and a present Content-Type must be JSON — browsers send cross-site
-  "simple" requests (text/plain) without preflight, which CORS cannot block.
+- POST cross-origin browser requests are rejected (403, CWE-346): every
+  POST must carry a JSON Content-Type (application/json or */*+json — the
+  MCP Streamable HTTP convention), and a present Origin header must match
+  the MCP_ALLOWED_ORIGINS allowlist (empty -> reject all) — browsers send
+  cross-site "simple" requests (text/plain, form types, none via no-cors)
+  without preflight, which CORS cannot block.
 - RFC 9728: GET /.well-known/oauth-protected-resource is served only with an
   MCP_AUTHORIZATION_SERVER configured (404 otherwise — see the issue #60
   note in mcp_handle); public (no token, behind the pre-auth per-IP rate
@@ -329,15 +331,17 @@ _HOST_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-:[]_")
 def _cross_origin_blocked(event: dict) -> bool:
     """CWE-346 (code scanning alert #5): browsers attach an Origin header to
     every cross-site POST and can send "simple" requests (Content-Type
-    text/plain, form types) without a CORS preflight — CORS only blocks
-    reading the response, not sending the request. A page could thus fire
-    JSON-RPC at a gateway reachable from the victim's browser (dangerous
-    with token=None behind a network access boundary). Server-side MCP
-    clients send neither Origin nor a browser content type, so they are
-    unaffected. Policy: a request that carries an Origin header must match
-    the MCP_ALLOWED_ORIGINS allowlist (comma-separated, case-insensitive;
-    empty -> every Origin is rejected), and a present Content-Type must be
-    a JSON media type."""
+    text/plain, form types, or none via no-cors) without a CORS preflight —
+    CORS only blocks reading the response, not sending the request. A page
+    could thus fire JSON-RPC at a gateway reachable from the victim's
+    browser (dangerous with token=None behind a network access boundary).
+    Mitigation (MCP Streamable HTTP convention — clients POST JSON):
+    EVERY POST must carry a JSON Content-Type (application/json or
+    */*+json); a present Origin header must additionally match the
+    MCP_ALLOWED_ORIGINS allowlist (comma-separated, case-insensitive;
+    empty -> every Origin is rejected). Server-side MCP clients send
+    application/json and no Origin, so they are unaffected; every browser
+    simple-request shape is rejected deterministically."""
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     origin = (headers.get("origin") or "").strip()
     if origin:
@@ -349,11 +353,7 @@ def _cross_origin_blocked(event: dict) -> bool:
         if origin.lower() not in allowed:
             return True
     content_type = (headers.get("content-type") or "").split(";")[0].strip().lower()
-    if (
-        content_type
-        and content_type != "application/json"
-        and not content_type.endswith("+json")
-    ):
+    if content_type != "application/json" and not content_type.endswith("+json"):
         return True
     return False
 
