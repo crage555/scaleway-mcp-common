@@ -289,7 +289,7 @@ def _json_safe(value):
 _READINESS_STATE: "weakref.WeakKeyDictionary[Callable, tuple]" = (
     weakref.WeakKeyDictionary()
 )
-_READINESS_LOCK = threading.Lock()
+_READINESS_LOCK = threading.RLock()
 
 
 def _health_response(health_info: dict, readiness: Callable[[], dict] | None) -> dict:
@@ -313,25 +313,24 @@ def _health_response(health_info: dict, readiness: Callable[[], dict] | None) ->
     if readiness is not None:
         min_interval = env_int("HEALTH_PROBE_MIN_INTERVAL_S", 10)
         served_from_cache = False
-        if min_interval > 0:
-            with _READINESS_LOCK:
-                cached = _READINESS_STATE.get(readiness)
-            if cached is not None and time.monotonic() - cached[0] < min_interval:
-                ready, extra = cached[1], dict(cached[2])
-                served_from_cache = True
-        if not served_from_cache:
-            try:
-                extra = _json_safe(dict(readiness()))
-                ready = bool(extra.pop("ready", True))
-            except Exception as exc:
-                _log.warning(
-                    "readiness callback raised %s - /health reports degraded",
-                    type(exc).__name__,
-                )
-                ready = False
-                extra = {}
+        with _READINESS_LOCK:
             if min_interval > 0:
-                with _READINESS_LOCK:
+                cached = _READINESS_STATE.get(readiness)
+                if cached is not None and time.monotonic() - cached[0] < min_interval:
+                    ready, extra = cached[1], dict(cached[2])
+                    served_from_cache = True
+            if not served_from_cache:
+                try:
+                    extra = _json_safe(dict(readiness()))
+                    ready = bool(extra.pop("ready", True))
+                except Exception as exc:
+                    _log.warning(
+                        "readiness callback raised %s - /health reports degraded",
+                        type(exc).__name__,
+                    )
+                    ready = False
+                    extra = {}
+                if min_interval > 0:
                     _READINESS_STATE[readiness] = (
                         time.monotonic(),
                         ready,

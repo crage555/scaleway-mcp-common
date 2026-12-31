@@ -3,6 +3,8 @@
 
 import base64
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 
 import scw_mcp.gateway as gateway
@@ -1308,6 +1310,45 @@ def test_health_readiness_probe_throttled(monkeypatch):
         assert len(calls) == 4
     finally:
         monkeypatch.setattr(gateway_mod.time, "monotonic", real_monotonic)
+        with gateway_mod._READINESS_LOCK:
+            gateway_mod._READINESS_STATE.clear()
+
+
+def test_health_readiness_cold_cache_is_shared_by_concurrent_requests(monkeypatch):
+    """The cold-cache window must not let concurrent public /health requests
+    all run the same backend readiness callback."""
+    from scw_mcp import gateway as gateway_mod
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("HEALTH_PROBE_MIN_INTERVAL_S", "10")
+    calls = []
+    barrier = threading.Barrier(8)
+
+    def readiness():
+        calls.append(1)
+        threading.Event().wait(0.05)
+        return {"ready": True}
+
+    def call():
+        barrier.wait()
+        return mcp_handle(
+            _event(method="GET", path="/health", auth=False),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={"fn": "test"},
+            readiness=readiness,
+        )
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            responses = list(pool.map(lambda _: call(), range(8)))
+        assert len(calls) == 1
+        assert all(r["statusCode"] == 200 for r in responses)
+    finally:
         with gateway_mod._READINESS_LOCK:
             gateway_mod._READINESS_STATE.clear()
 
