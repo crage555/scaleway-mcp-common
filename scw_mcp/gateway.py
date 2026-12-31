@@ -1162,9 +1162,12 @@ def mcp_handle(
 
         except Exception as e:
             _audit_unhandled_tool_call(body if isinstance(body, dict) else {}, e)
-            _log.exception(
-                "Unhandled exception in mcp_handle"
-            )  # full traceback to the log
+            # CWE-532: exception messages and chained traceback frames can
+            # contain rejected client values. Log only the exception class.
+            _log.error(
+                "Unhandled exception in mcp_handle (type=%s)",
+                type(e).__name__,
+            )
             return {
                 "statusCode": 500,
                 "headers": json_headers(),
