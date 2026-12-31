@@ -76,6 +76,17 @@ def test_audit_log_error_field_truncated():
     assert "x" * 121 not in cap.messages[0]
 
 
+def test_audit_log_tool_name_truncated():
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log("t" * 500, True)
+    finally:
+        _log.removeHandler(cap)
+    assert "tool=" + "t" * 120 in cap.messages[0]
+    assert "t" * 121 not in cap.messages[0]
+
+
 def test_audit_log_forging_resistance():
     """Security review follow-up: CR/LF in client-controlled fields (tool
     label via a resources/read uri, backend error messages) must not forge
