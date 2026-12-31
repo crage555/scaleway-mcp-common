@@ -429,6 +429,49 @@ def test_undeclared_exception_is_generic_500():
     assert json.loads(resp["body"])["error"]["code"] == -32603
 
 
+def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
+    import logging
+
+    from scw_mcp.audit import hash_args
+
+    caplog.set_level(logging.INFO, logger="scw_mcp.audit")
+    caplog.handler.setLevel(logging.INFO)
+    audit_logger = logging.getLogger("scw_mcp.audit")
+    audit_logger.addHandler(caplog.handler)
+    try:
+        body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {"name": "ping_tool", "arguments": {"q": "secret-value"}},
+            }
+        )
+        resp = mcp_handle(
+            _event(body=body),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: (_ for _ in ()).throw(KeyError("secret-detail")),
+            health_info={},
+        )
+        assert resp["statusCode"] == 500
+        records = [
+            r.getMessage() for r in caplog.records if r.getMessage().startswith("AUDIT")
+        ]
+    finally:
+        audit_logger.removeHandler(caplog.handler)
+    assert records
+    msg = records[0]
+    assert "tool=ping_tool" in msg
+    assert "ok=False" in msg
+    assert "id=99" in msg
+    assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
+    assert "secret-value" not in msg
+    assert "Backend error (KeyError)" in msg
+
+
 def test_resources_list_read_templates():
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
     res = _rpc(_call(body, list_resources=lambda: [{"uri": "x://1", "name": "n"}]))
