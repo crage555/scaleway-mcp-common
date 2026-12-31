@@ -1563,33 +1563,32 @@ def test_tools_call_structured_content_and_iserror():
     assert res["isError"] is False
 
 
-# --- issue #38: rate limits count per HTTP request, not per batch item ----
+# --- JSON-RPC batches consume one rate-limit slot per batch item ----
 
 
-def test_batch_counts_one_token_rate_slot_not_n(monkeypatch):
-    """A 100-item batch must not eat 100 per-token slots (issue #38): with
-    RATE_LIMIT_PER_MINUTE=2 a 5-item batch succeeds entirely, and the whole
-    batch consumed exactly ONE slot."""
+def test_batch_counts_each_token_rate_slot(monkeypatch):
+    """A batch must consume a per-token slot for every item."""
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "2")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+
+    batch = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(5)]
+    assert _call(json.dumps(batch))["statusCode"] == 429
+
+
+def test_batch_within_token_limit_succeeds(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "5")
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
 
     batch = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(5)]
     out = _rpc(_call(json.dumps(batch)))
     assert len(out) == 5
-    assert all(r.get("result") == {} for r in out)  # no 429 items inside
-
-    # the batch cost exactly one slot: one more single request still fits
-    # (limit 2), the next one is 429
-    assert _call('{"jsonrpc":"2.0","id":9,"method":"ping"}')["statusCode"] == 200
-    assert _call('{"jsonrpc":"2.0","id":10,"method":"ping"}')["statusCode"] == 429
+    assert _call('{"jsonrpc":"2.0","id":9,"method":"ping"}')["statusCode"] == 429
 
 
-def test_batch_counts_one_preauth_slot_not_n(monkeypatch):
-    """Same for the pre-auth per-IP limit (issue #38): an authenticated
-    3-item batch consumes exactly ONE pre-auth slot (before the fix each
-    item re-ran the per-IP check, so two medium batches could lock an
-    IP out)."""
+def test_batch_counts_each_preauth_slot(monkeypatch):
+    """A batch must consume a pre-auth slot for every item."""
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "2")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
@@ -1607,14 +1606,7 @@ def test_batch_counts_one_preauth_slot_not_n(monkeypatch):
         )
 
     batch = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(3)]
-    out = _rpc(call(body=json.dumps(batch)))
-    assert len(out) == 3
-    assert all(r.get("result") == {} for r in out)  # no 429 items inside
-
-    # the batch cost exactly one pre-auth slot: one more request still fits,
-    # the one after that hits the per-IP 429 (pre-auth, message says per IP)
-    assert call(body='{"jsonrpc":"2.0","id":9,"method":"ping"}')["statusCode"] == 200
-    resp = call(body='{"jsonrpc":"2.0","id":10,"method":"ping"}')
+    resp = call(body=json.dumps(batch))
     assert resp["statusCode"] == 429
     assert "per IP, pre-auth" in json.loads(resp["body"])["error"]["message"]
 

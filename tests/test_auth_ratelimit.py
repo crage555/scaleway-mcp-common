@@ -78,6 +78,18 @@ def test_preauth_rate_limit_hit_window_and_disable(monkeypatch):
     assert preauth_rate_limit_hit("1.2.3.4") is False  # disabled
 
 
+def test_rate_limits_accept_an_atomic_cost(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "5")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "5")
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+
+    assert rate_limit_hit(TOKEN, cost=5) is False
+    assert rate_limit_hit(TOKEN) is True
+    assert preauth_rate_limit_hit("1.2.3.4", cost=5) is False
+    assert preauth_rate_limit_hit("1.2.3.4") is True
+
+
 def test_bucket_table_capped_inactive_swept_and_oldest_evicted(monkeypatch):
     """Issue #39: the bucket tables cannot grow unboundedly with unique keys
     (e.g. fake X-Forwarded-For). Inactive buckets are swept first, then the

@@ -46,8 +46,12 @@ def _sweep(buckets: dict[str, deque], now: float, max_buckets: int) -> None:
         del buckets[next(iter(buckets))]
 
 
-def _window_hit(buckets: dict[str, deque], key: str, limit: int) -> bool:
+def _window_hit(
+    buckets: dict[str, deque], key: str, limit: int, cost: int = 1
+) -> bool:
     """True if the limit is reached (reject the request with 429)."""
+    if cost < 1:
+        return False
     now = time.time()
     with _RATE_LOCK:
         bucket = buckets.get(key)
@@ -61,9 +65,9 @@ def _window_hit(buckets: dict[str, deque], key: str, limit: int) -> bool:
             bucket = buckets[key] = deque()
         while bucket and now - bucket[0] >= RATE_WINDOW_SECONDS:
             bucket.popleft()
-        if len(bucket) >= limit:
+        if len(bucket) + cost > limit:
             return True
-        bucket.append(now)
+        bucket.extend([now] * cost)
         return False
 
 
@@ -72,16 +76,16 @@ def _hashed_key(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def rate_limit_hit(token: str) -> bool:
+def rate_limit_hit(token: str, cost: int = 1) -> bool:
     """True if the limit is reached (reject the request with 429).
     Limit per token via RATE_LIMIT_PER_MINUTE (default 60, 0 = off)."""
     limit = env_int("RATE_LIMIT_PER_MINUTE", DEFAULT_RATE_LIMIT_PER_MINUTE)
     if limit <= 0:
         return False
-    return _window_hit(_RATE_BUCKETS, _hashed_key(token), limit)
+    return _window_hit(_RATE_BUCKETS, _hashed_key(token), limit, cost)
 
 
-def preauth_rate_limit_hit(client_ip: str) -> bool:
+def preauth_rate_limit_hit(client_ip: str, cost: int = 1) -> bool:
     """True if the pre-auth limit is reached (reject the request with 429).
     Limit per client IP via PREAUTH_RATE_LIMIT_PER_MINUTE (default 120, 0 = off).
     Runs BEFORE bearer auth so 401 floods cannot exhaust the process."""
@@ -90,4 +94,4 @@ def preauth_rate_limit_hit(client_ip: str) -> bool:
     )
     if limit <= 0:
         return False
-    return _window_hit(_PREAUTH_BUCKETS, _hashed_key(client_ip), limit)
+    return _window_hit(_PREAUTH_BUCKETS, _hashed_key(client_ip), limit, cost)

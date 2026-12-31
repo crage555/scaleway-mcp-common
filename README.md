@@ -131,7 +131,7 @@ every call) and serves the cached last result in between — an unauthenticated
   server is configured), token set → timing-safe Bearer + per-token rate
   limit
 - Pre-auth per-IP rate limit *before* auth (401-flood protection); both limits
-  count once per HTTP request, not per batch item
+  count once per JSON-RPC batch item
 - 429 always carries HTTP `Retry-After` **and** machine-readable
   `error.data.retry_after`
 

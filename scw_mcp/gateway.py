@@ -909,8 +909,8 @@ def mcp_handle(
 
     # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
     # protects fail-closed/public mode from 401 floods. /health above stays
-    # exempt (monitoring without token). Counts once per HTTP request —
-    # batch items dispatch with _skip_rate_limits=True (issue #38).
+    # exempt (monitoring without token). Counts the HTTP request once;
+    # JSON-RPC batch items are charged separately before dispatch.
     if not _skip_rate_limits and preauth_rate_limit_hit(_client_ip(event)):
         limit = env_int(
             "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
@@ -1067,6 +1067,25 @@ def mcp_handle(
             if _json_depth(body) > MAX_JSON_DEPTH:
                 return jsonrpc_error(None, -32700, "Parse error", status=400)
             if isinstance(body, list):
+                # A batch consumes one rate-limit slot per JSON-RPC item,
+                # rather than one slot for the whole HTTP request. The outer
+                # request already consumed the first slot above; charge the
+                # remaining items once, atomically, before dispatch.
+                batch_extra = len(body) - 1
+                if batch_extra > 0:
+                    if preauth_rate_limit_hit(
+                        _client_ip(event), cost=batch_extra
+                    ):
+                        limit = env_int(
+                            "PREAUTH_RATE_LIMIT_PER_MINUTE",
+                            DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE,
+                        )
+                        return _rate_limited(limit, "per IP, pre-auth")
+                    if token is not None and rate_limit_hit(
+                        token, cost=batch_extra
+                    ):
+                        limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
+                        return _rate_limited(limit, "per token")
                 # JSON-RPC batch: notifications (without id) are omitted from
                 # the response (RFC 8259/JSON-RPC)
                 responses = []
