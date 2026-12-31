@@ -54,7 +54,10 @@ Behavior:
   OAuth flow (issue #60; supersedes the issue #30 minimal document). With an
   external MCP_AUTHORIZATION_SERVER the referenced AS owns its own discovery
   documents.
-- Only /health is deliberately exempt from the pre-auth rate limit (issue #33).
+- Only /health is deliberately exempt from the pre-auth rate limit (issue #33);
+  its readiness callback is throttled separately (HEALTH_PROBE_MIN_INTERVAL_S,
+  default 10s, cached between probes) so a /health flood cannot hammer the
+  backend the callback probes (CWE-770).
 """
 
 from __future__ import annotations
@@ -63,7 +66,9 @@ import base64
 import binascii
 import json
 import logging
+import threading
 import time
+import weakref
 from collections.abc import Callable
 
 from .audit import audit_log, hash_args
@@ -194,6 +199,15 @@ def _json_safe(value):
     return str(value)
 
 
+# Per-callback readiness cache for the /health throttle (CWE-770): maps the
+# readiness callable to (probe timestamp, ready flag, extra fields). Weak
+# keys keep the table bounded — entries die with the deployment's callback.
+_READINESS_STATE: "weakref.WeakKeyDictionary[Callable, tuple]" = (
+    weakref.WeakKeyDictionary()
+)
+_READINESS_LOCK = threading.Lock()
+
+
 def _health_response(health_info: dict, readiness: Callable[[], dict] | None) -> dict:
     """GET /health: status stays "healthy"/"degraded" (backwards compatible),
     plus a "ready" flag and any extra fields from the optional readiness
@@ -202,19 +216,43 @@ def _health_response(health_info: dict, readiness: Callable[[], dict] | None) ->
     to ready=False — and a non-JSON-serializable callback value (datetime,
     Decimal) is stringified instead of crashing json.dumps — /health is the
     monitoring endpoint and must answer JSON, never crash with a raw
-    platform 500 (issue #48)."""
+    platform 500 (issue #48).
+    CWE-770 (code scanning review): /health is deliberately exempt from the
+    pre-auth rate limit (issue #33, monitoring without token) — but the
+    readiness callback may probe a backend, so an unauthenticated caller
+    could trigger backend operations on every request. The callback runs
+    at most once per HEALTH_PROBE_MIN_INTERVAL_S per instance and callback
+    (default 10s, 0 = probe every call); between probes the last result is
+    served from the per-callback cache."""
     extra: dict = {}
     ready = True
     if readiness is not None:
-        try:
-            extra = _json_safe(dict(readiness()))
-            ready = bool(extra.pop("ready", True))
-        except Exception as exc:
-            _log.warning(
-                "readiness callback raised %s - /health reports degraded",
-                type(exc).__name__,
-            )
-            ready = False
+        min_interval = env_int("HEALTH_PROBE_MIN_INTERVAL_S", 10)
+        served_from_cache = False
+        if min_interval > 0:
+            with _READINESS_LOCK:
+                cached = _READINESS_STATE.get(readiness)
+            if cached is not None and time.monotonic() - cached[0] < min_interval:
+                ready, extra = cached[1], dict(cached[2])
+                served_from_cache = True
+        if not served_from_cache:
+            try:
+                extra = _json_safe(dict(readiness()))
+                ready = bool(extra.pop("ready", True))
+            except Exception as exc:
+                _log.warning(
+                    "readiness callback raised %s - /health reports degraded",
+                    type(exc).__name__,
+                )
+                ready = False
+                extra = {}
+            if min_interval > 0:
+                with _READINESS_LOCK:
+                    _READINESS_STATE[readiness] = (
+                        time.monotonic(),
+                        ready,
+                        dict(extra),
+                    )
     body = {
         "status": "healthy" if ready else "degraded",
         "ready": ready,
