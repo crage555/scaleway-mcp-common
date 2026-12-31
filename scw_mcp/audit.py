@@ -76,7 +76,10 @@ def audit_log(
     ok/error, duration, argument fingerprint. Never the token (not even a
     fingerprint) and never the arguments (only their hash) — Cockpit logs must
     not contain credential traces, not even derived ones (PR #123 decision)."""
-    fields = [f"tool={_sanitize_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}", f"ok={ok}"]
+    fields = [
+        f"tool={_sanitize_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}",
+        f"ok={ok}",
+    ]
     if request_id is not None:
         # security review round 2: the id is the third client-controlled
         # channel (after tool label and error field) — sanitize it too and
