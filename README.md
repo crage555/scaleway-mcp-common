@@ -2,7 +2,7 @@
 
 A production-ready MCP server on Scaleway Serverless Functions in ~15 lines of
 your own code — with hardened auth, rate limiting, error hygiene and audit
-logging built in. Zero runtime dependencies (Python ≥ 3.11, stdlib only), so
+logging built in. Zero runtime dependencies (Python ≥ 3.14, stdlib only), so
 the package lands directly in your function zip.
 
 Compared to the official MCP SDK (47-package dependency tree) and to reference

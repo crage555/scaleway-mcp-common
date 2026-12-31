@@ -1,13 +1,29 @@
 # Blocking lint gate in CI (.github/workflows/test.yml): hard errors + security rules.
 # E9/F = syntax + pyflakes (undefined names, unused imports)
 # S    = bandit (security), B = bugbear, RUF = ruff's own rules
+# line-length: pinned top-level default (issue #103, billing PR #115) —
+# ruff format runs in CI with --check; the pin keeps the gate stable.
+line-length = 88
+
+# py313, not py314: with the runtime floor at 3.14 (pyproject) ruff would
+# reformat `except (TypeError, ValueError):` to the PEP 758 parenthesized-free
+# 3.14-only syntax — the repo stays parseable by 3.13 tooling and the
+# parenthesized form is equally valid on 3.14 (issue #103).
+target-version = "py313"
+
 [lint]
 select = ["E9", "F", "S", "B", "RUF"]
 
 # S310 (urlopen): alle urlopen-Stellen (scw_mcp/http.py) liegen hinter dem
 # Same-Origin-Redirect-Schutz bzw. TLS 1.2+ mit Zertifikatspruefung (SSRF-Schutz).
-ignore = ["S310", "PLR2004"]
+ignore = ["S310"]
 
 [lint.per-file-ignores]
 # Tests: asserts erlaubt, Test-Tokens sind Fixtures (keine echten Secrets)
-"tests/**" = ["S101", "S105", "S106", "S107", "SIM115"]
+"tests/**" = ["S101", "S105", "S106", "S107"]
+
+# Explicit format config (issue #103, billing PR #115): pinning the defaults
+# keeps the --check gate stable against future default changes in ruff.
+[format]
+quote-style = "double"
+indent-style = "space"

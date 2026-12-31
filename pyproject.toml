@@ -4,7 +4,10 @@ version = "2.4.0"
 description = "Shared stdlib-only building blocks for MCP servers on Scaleway Serverless Functions (scw_mcp package)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.11"
+# >=3.14 (issue #103, billing PR #114): all consumers run the bundle inside
+# python314 functions, and CI tests on 3.14 too — tested == shipped. The old
+# >=3.11 promised a floor that was never tested.
+requires-python = ">=3.14"
 dependencies = []
 
 [tool.pytest.ini_options]
