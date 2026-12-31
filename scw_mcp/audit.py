@@ -59,7 +59,9 @@ def _sanitize_log_field(value: str) -> str:
     gateway log lines in Cockpit — one crafted call produced three fake
     lines in the proof of concept. Control characters are escaped literally,
     preserving the forensic content while keeping one record one line."""
+    value = value.replace("\\", "\\\\")
     value = value.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    value = value.replace(" ", "\\x20").replace("=", "\\x3d")
     return _CTRL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", value)
 
 
