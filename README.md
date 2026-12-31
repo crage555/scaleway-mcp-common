@@ -178,6 +178,10 @@ every call) and serves the cached last result in between — an unauthenticated
 - `X-Content-Type-Options: nosniff` on every JSON response
 - CORS preflight never sets `Access-Control-Allow-Origin` (MCP clients are
   server-side)
+- POSTs require a JSON `Content-Type` (`application/json` or `*/*+json`), and
+  an `Origin` header must match `MCP_ALLOWED_ORIGINS` (empty -> reject all)
+  — browser cross-site "simple" requests (`text/plain`, form types, none)
+  are rejected 403 (CWE-346), regardless of CORS
 - base64 request bodies supported
 
 ## Configuration (environment variables)

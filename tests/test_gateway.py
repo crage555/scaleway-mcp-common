@@ -21,6 +21,8 @@ def _event(
     method="POST", body="{}", auth=True, path="/", b64=False, extra_headers=None
 ):
     headers = {}
+    if method == "POST":
+        headers["Content-Type"] = "application/json"
     if auth:
         headers["Authorization"] = f"Bearer {TOKEN}"
     if extra_headers:
@@ -948,9 +950,13 @@ def test_cross_origin_post_rejected(monkeypatch):
             health_info={},
         )
 
-    # no Origin, no Content-Type (server-side client) -> allowed
+    # server-side MCP client: application/json, no Origin -> allowed
     assert call()["statusCode"] == 200
-    assert call({"Content-Type": "application/json"})["statusCode"] == 200
+    # MISSING Content-Type is blocked too: no-cors browser POSTs send none,
+    # and every simple-request shape (text/plain, form types) is rejected
+    r = call({"Content-Type": None})
+    assert r["statusCode"] == 403
+    assert json.loads(r["body"])["error"]["code"] == -32600
     # browser cross-site request: Origin without allowlist -> 403
     r = call({"Origin": "https://evil.example"})
     assert r["statusCode"] == 403
