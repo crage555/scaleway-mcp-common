@@ -496,10 +496,8 @@ def test_unhandled_exception_log_has_no_sensitive_message_or_traceback(caplog):
     assert "Traceback" not in "\n".join(records)
 
 
-def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
+def test_undeclared_exception_is_audited_without_argument_data(caplog):
     import logging
-
-    from scw_mcp.audit import hash_args
 
     caplog.set_level(logging.INFO, logger="scw_mcp.audit")
     caplog.handler.setLevel(logging.INFO)
@@ -534,7 +532,6 @@ def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
     assert "tool=ping_tool" in msg
     assert "ok=False" in msg
     assert "id=99" in msg
-    assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
     assert "secret-value" not in msg
     assert "Backend error (KeyError)" in msg
 
@@ -846,10 +843,8 @@ def test_head_dispatches_like_get(monkeypatch):
     assert "remotes" in json.loads(resp["body"])
 
 
-def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
+def test_audit_log_enriched_with_id_and_duration_without_arguments(caplog, monkeypatch):
     import logging
-
-    from scw_mcp.audit import hash_args
 
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
@@ -880,7 +875,6 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     msg = records[0]
     assert "id=42" in msg
     assert "dur_ms=" in msg
-    assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
     assert "secret-value" not in msg  # arguments never in plaintext
 
 
