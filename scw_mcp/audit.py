@@ -59,8 +59,13 @@ def _sanitize_log_field(value: str) -> str:
     gateway log lines in Cockpit — one crafted call produced three fake
     lines in the proof of concept. Control characters are escaped literally,
     preserving the forensic content while keeping one record one line."""
-    value = value.replace("\\", "\\\\")
     value = value.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    return _CTRL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", value)
+
+
+def _sanitize_kv_log_field(value: str) -> str:
+    """Neutralize key/value delimiters for space-delimited key=value logs."""
+    value = _sanitize_log_field(value)
     value = value.replace(" ", "\\x20").replace("=", "\\x3d")
     return _CTRL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", value)
 
@@ -82,7 +87,7 @@ def audit_log(
         # security review round 2: the id is the third client-controlled
         # channel (after tool label and error field) — sanitize it too and
         # cap it, a non-scalar id would stringify to unbounded length.
-        fields.append(f"id={_sanitize_log_field(str(request_id))[:64]}")
+        fields.append(f"id={_sanitize_kv_log_field(str(request_id))[:64]}")
     if duration_ms is not None:
         fields.append(f"dur_ms={duration_ms}")
     if args_hash:
