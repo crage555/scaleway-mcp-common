@@ -731,6 +731,74 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     assert "secret-value" not in msg  # arguments never in plaintext
 
 
+def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatch):
+    """CWE-532 (code scanning review): str(e) of an ordinary exception can
+    quote the rejected argument value (int() on client input) — the audit
+    error field follows the SAS-10 policy instead: RuntimeError passes,
+    everything else is the class-name-only public message."""
+    import logging
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    caplog.set_level(logging.INFO, logger="scw_mcp.audit")
+    caplog.handler.setLevel(logging.INFO)
+    audit_logger = logging.getLogger("scw_mcp.audit")
+    audit_logger.addHandler(caplog.handler)
+
+    def call(call_tool, **kw):
+        body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "ping_tool", "arguments": {"n": "secret-arg-1"}},
+            }
+        )
+        kw.setdefault("token", TOKEN)
+        kw.setdefault("tools", TOOLS)
+        kw.setdefault("server_info", SERVER_INFO)
+        kw.setdefault("health_info", {})
+        return mcp_handle(_event(body=body), None, call_tool=call_tool, **kw)
+
+    try:
+        # ValueError quoting the argument (int() rejection) -> result path
+        # with value_error_as_result=True; audit must keep the class only
+        resp = call(
+            lambda name, args, event: (_ for _ in ()).throw(
+                ValueError("invalid literal for int() with base 10: 'secret-arg-1'")
+            ),
+            value_error_as_result=True,
+        )
+        assert resp["statusCode"] == 200
+        # declared non-RuntimeError backend error -> -32000 path
+        resp = call(
+            lambda name, args, event: (_ for _ in ()).throw(
+                OSError("connect failed for secret-arg-1 on internal-host")
+            ),
+            tool_error_classes=(OSError,),
+        )
+        assert resp["statusCode"] == 200
+        # RuntimeError stays readable (author-clean message passes through)
+        resp = call(
+            lambda name, args, event: (_ for _ in ()).throw(
+                RuntimeError("author-written: quota exhausted")
+            )
+        )
+        assert resp["statusCode"] == 200
+        records = [
+            r.getMessage() for r in caplog.records if r.getMessage().startswith("AUDIT")
+        ]
+    finally:
+        audit_logger.removeHandler(caplog.handler)
+    failures = [r for r in records if "ok=False" in r]
+    assert len(failures) == 3
+    assert "secret-arg-1" not in " ".join(records)
+    assert "internal-host" not in " ".join(records)
+    assert "Backend error (ValueError)" in failures[0]
+    assert "Backend error (OSError)" in failures[1]
+    assert "quota exhausted" in failures[2]
+
+
 def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")

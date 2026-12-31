@@ -100,6 +100,18 @@ def _public_error(e: BaseException) -> str:
     return f"Backend error ({type(e).__name__}) - see function log for details."
 
 
+def _audit_error(e: BaseException) -> str:
+    """Audit-log error text (CWE-532, code scanning review): str(e) of an
+    ordinary exception can embed the rejected argument value (e.g. a
+    ValueError from int() quotes the client input), which would put tool
+    arguments in the log despite the documented plaintext-argument privacy
+    guarantee (audit records only the args fingerprint). The audit error
+    therefore follows the same SAS-10 policy as the client message:
+    RuntimeError messages are author-clean and pass, everything else is
+    reduced to the class name."""
+    return str(e) if isinstance(e, RuntimeError) else _public_error(e)
+
+
 def _client_ip(event: dict) -> str:
     """Client IP for the pre-auth rate limit (issue #40): X-Real-IP header
     (Scaleway overwrites it even if the client sent it — trustworthy),
@@ -366,7 +378,7 @@ def _dispatch(
         try:
             items = fn() if fn else []
         except unavailable_exceptions as e:
-            _audit(label, ok=False, error=str(e), started=started)
+            _audit(label, ok=False, error=_audit_error(e), started=started)
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return None, {
                 "jsonrpc": "2.0",
@@ -375,7 +387,7 @@ def _dispatch(
                 "__unavailable__": retry_after_s,
             }
         except tool_error_classes as e:
-            _audit(label, ok=False, error=str(e), started=started)
+            _audit(label, ok=False, error=_audit_error(e), started=started)
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return None, {
                 "jsonrpc": "2.0",
@@ -496,7 +508,7 @@ def _dispatch(
             _audit(
                 f"prompts/get {name[:60]}",
                 ok=False,
-                error=str(e),
+                error=_audit_error(e),
                 args_hash=args_hash,
                 started=started,
             )
@@ -514,7 +526,7 @@ def _dispatch(
             _audit(
                 f"prompts/get {name[:60]}",
                 ok=False,
-                error=str(e),
+                error=_audit_error(e),
                 args_hash=args_hash,
                 started=started,
             )
@@ -564,7 +576,10 @@ def _dispatch(
             res = read_resource(uri) if read_resource else None
         except unavailable_exceptions as e:
             _audit(
-                f"resources/read {uri[:60]}", ok=False, error=str(e), started=started
+                f"resources/read {uri[:60]}",
+                ok=False,
+                error=_audit_error(e),
+                started=started,
             )
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
@@ -575,7 +590,10 @@ def _dispatch(
             }
         except tool_error_classes as e:
             _audit(
-                f"resources/read {uri[:60]}", ok=False, error=str(e), started=started
+                f"resources/read {uri[:60]}",
+                ok=False,
+                error=_audit_error(e),
+                started=started,
             )
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
             return {
@@ -616,7 +634,11 @@ def _dispatch(
         text = call_tool(tool_name, tool_args, event)
     except unavailable_exceptions as e:
         _audit(
-            str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
+            str(tool_name),
+            ok=False,
+            error=_audit_error(e),
+            args_hash=args_hash,
+            started=started,
         )
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
@@ -627,11 +649,16 @@ def _dispatch(
         }
     except tool_error_classes as e:
         _audit(
-            str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
+            str(tool_name),
+            ok=False,
+            error=_audit_error(e),
+            args_hash=args_hash,
+            started=started,
         )
         # SAS-10 (Issue #154): backend details (hosts, paths, server banners)
         # not sent to the client — RuntimeError is author-clean and may pass;
-        # everything else is truncated. Full error stays in the audit log.
+        # everything else is truncated. CWE-532: the audit error follows the
+        # same policy (str(e) may quote rejected argument values).
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
             "jsonrpc": "2.0",
@@ -642,7 +669,11 @@ def _dispatch(
         if not value_error_as_result:
             raise  # undeclared -> generic 500 (see outer handler)
         _audit(
-            str(tool_name), ok=False, error=str(e), args_hash=args_hash, started=started
+            str(tool_name),
+            ok=False,
+            error=_audit_error(e),
+            args_hash=args_hash,
+            started=started,
         )
         return {
             "jsonrpc": "2.0",
