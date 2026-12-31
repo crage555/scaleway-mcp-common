@@ -88,11 +88,12 @@ not ready. A `readiness` callback that raises (backend ping down, consumer
 bug) degrades to the same JSON 503, and a non-JSON-serializable value
 (datetime, Decimal from a backend ping) is stringified instead of crashing
 the response — `/health` is the monitoring endpoint and never answers a raw
-platform 500. Because `/health` is exempt from the pre-auth rate limit
-(issue #33), the `readiness` callback gets its own throttle: it probes at
-most once per `HEALTH_PROBE_MIN_INTERVAL_S` (default 10 s, `0` = probe on
-every call) and serves the cached last result in between — an unauthenticated
-`/health` flood cannot hammer a backend the callback pings (CWE-770).
+platform 500. `/health` passes the pre-auth per-IP limit and, for valid
+credentials, the per-token limit before its readiness callback runs.
+The callback also gets its own throttle: it probes at most once per
+`HEALTH_PROBE_MIN_INTERVAL_S` (default 10 s, `0` = probe on every call) and
+serves the cached last result in between — a `/health` flood cannot hammer
+a backend the callback pings (CWE-770).
 
 ## Modules
 
@@ -160,8 +161,8 @@ every call) and serves the cached last result in between — an unauthenticated
 - Unknown `.well-known` paths (e.g. `/.well-known/openid-configuration`,
   probed by the AS discovery the MCP spec mandates) answer **404**, never the
   401 challenge — "locked metadata" aborts auth auto-detection (issue #60)
-- Both sit behind the pre-auth per-IP rate limit; only `GET /health` is
-  exempt (deliberate policy, issue #33)
+- Both discovery endpoints and `GET /health` sit behind the pre-auth per-IP
+  rate limit
 
 **Error handling**
 - Undeclared exceptions → generic 500 (never internal details); backend
