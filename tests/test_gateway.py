@@ -293,6 +293,28 @@ def test_batch_cap_and_no_initialize_in_batch(monkeypatch):
     assert "result" in by_id[2]
 
 
+def test_oversized_batch_rejected_before_depth_walk(monkeypatch):
+    import scw_mcp.gateway as gateway
+    from scw_mcp.gateway import MAX_BATCH_ITEMS
+
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+
+    def _boom(_):
+        raise RuntimeError("_json_depth must not be called for oversized batches")
+
+    monkeypatch.setattr(gateway, "_json_depth", _boom)
+    big = [
+        {"jsonrpc": "2.0", "id": i, "method": "ping"}
+        for i in range(MAX_BATCH_ITEMS + 1)
+    ]
+    resp = _call(json.dumps(big))
+    assert resp["statusCode"] == 400
+    err = json.loads(resp["body"])["error"]
+    assert err["code"] == -32600
+    assert "Batch too large" in err["message"]
+
+
 def test_tool_error_classes_map_to_32000_runtime_passthrough():
     def call_tool(name, args, event):
         raise RuntimeError("author-clean message")
