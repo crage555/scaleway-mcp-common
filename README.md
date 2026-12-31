@@ -216,6 +216,10 @@ platform 500.
 - **Audit & privacy**: audit log records timestamp, request id, tool,
   ok/error, duration and a SHA-256 fingerprint of the arguments (forensics) —
   never the token (not even a fingerprint) and never arguments in plaintext.
+  Exception texts in the audit error follow the same SAS-10 policy as the
+  client message: only `RuntimeError` messages pass, everything else is
+  reduced to the class name — `str(e)` of e.g. a `ValueError` from `int()`
+  quotes the rejected argument value.
   All client-controlled fields (tool label, error text, JSON-RPC id) are
   sanitized to a single line — CR/LF cannot forge additional log lines.
 - **SSRF-hardened HTTP client**: TLS 1.2+ with certificate verification,
