@@ -6,7 +6,11 @@ import json
 
 
 from scw_mcp import SourceUnavailable, make_handle, mcp_handle
-from scw_mcp.gateway import DEFAULT_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
+from scw_mcp.gateway import (
+    DEFAULT_PROTOCOL_VERSION,
+    MAX_JSON_DEPTH,
+    SUPPORTED_PROTOCOL_VERSIONS,
+)
 
 TOKEN = "t" + "x" * 40
 TOOLS = [{"name": "ping_tool", "description": "d", "inputSchema": {"type": "object"}}]
@@ -1280,6 +1284,25 @@ def test_deeply_nested_json_is_400_not_500():
     resp = _call("[" * 20000 + "]" * 20000)
     assert resp["statusCode"] == 400
     assert json.loads(resp["body"])["error"]["code"] == -32700
+
+
+def test_json_depth_cap_is_interpreter_independent():
+    """Python 3.14 removed the C-stack recursion limit of json.loads — a
+    deeply nested body parses fine there and used to answer 200. The
+    explicit MAX_JSON_DEPTH cap makes the 400 deterministic on every
+    version; on < 3.14 the depth-250 body also parses (recursion limit
+    ~1000), so this exercises the cap, not the RecursionError path."""
+    assert MAX_JSON_DEPTH == 200
+    # depth 250 (under the recursion limit of older interpreters) -> cap
+    resp = _call("[" * 250 + "]" * 250)
+    assert resp["statusCode"] == 400
+    assert json.loads(resp["body"])["error"]["code"] == -32700
+    # depth 100 stays valid
+    resp = _call("[" * 100 + "]" * 100)
+    assert resp["statusCode"] == 200
+    # dict nesting counts too
+    resp = _call('{"a":' * 250 + "1" + "}" * 250)
+    assert resp["statusCode"] == 400
 
 
 def test_tools_call_structured_content_and_iserror():

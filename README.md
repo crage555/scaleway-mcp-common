@@ -211,7 +211,8 @@ platform 500.
 - **Error hygiene**: generic 500 without internal details, readable -32000
   for declared backend errors (also on the 503 path and for the list
   callbacks — only RuntimeError messages pass through, everything else is
-  reduced to the class name), malformed JSON → 400, oversized payloads →
+  reduced to the class name), malformed JSON → 400 (deeply nested bodies via an explicit depth cap —
+  interpreter-independent, Python 3.14 parses arbitrarily deep), oversized payloads →
   413, unavailable backends → 503 + `Retry-After` (with audit entry).
 - **Audit & privacy**: audit log records timestamp, request id, tool,
   ok/error, duration and a SHA-256 fingerprint of the arguments (forensics) —
