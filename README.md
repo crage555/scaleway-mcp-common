@@ -2,7 +2,7 @@
 
 A production-ready MCP server on Scaleway Serverless Functions in ~15 lines of
 your own code — with hardened auth, rate limiting, error hygiene and audit
-logging built in. Zero runtime dependencies (Python ≥ 3.11, stdlib only), so
+logging built in. Zero runtime dependencies (Python ≥ 3.14, stdlib only), so
 the package lands directly in your function zip.
 
 Compared to the official MCP SDK (47-package dependency tree) and to reference
@@ -215,7 +215,8 @@ every call) and serves the cached last result in between — an unauthenticated
 - **Error hygiene**: generic 500 without internal details, readable -32000
   for declared backend errors (also on the 503 path and for the list
   callbacks — only RuntimeError messages pass through, everything else is
-  reduced to the class name), malformed JSON → 400, oversized payloads →
+  reduced to the class name), malformed JSON → 400 (deeply nested bodies via an explicit depth cap —
+  interpreter-independent, Python 3.14 parses arbitrarily deep), oversized payloads →
   413, unavailable backends → 503 + `Retry-After` (with audit entry).
 - **Audit & privacy**: audit log records timestamp, request id, tool,
   ok/error, duration and a SHA-256 fingerprint of the arguments (forensics) —

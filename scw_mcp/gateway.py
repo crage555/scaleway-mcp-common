@@ -85,6 +85,10 @@ _log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 5_500_000  # Scaleway payload limit 6 MiB -> early 413
 MAX_BATCH_ITEMS = 100  # JSON-RPC batch cap against CPU DoS (jonfairbanks/mcp-gateway)
+MAX_JSON_DEPTH = 200  # nesting cap, see _json_depth — interpreter-independent
+# (Python 3.14 removed the C-stack recursion limit for json.loads, so the
+# RecursionError -> 400 path no longer triggers there; the explicit cap makes
+# deeply nested JSON a 400 on every supported version).
 MAX_PAGE_LIMIT = 10_000  # pagination cap: params.limit is clamped to this
 # (security review round 3): a limit of 10**9 forced the full list; the cap
 # matches the validate_cap treatment of client-controlled output sizes.
@@ -181,6 +185,29 @@ def _paginate(items: list, params: dict, request_id, key: str):
 
 
 _JSON_SAFE_TYPES = (bool, int, float, str, type(None))
+
+
+def _json_depth(value) -> int:
+    """Maximum array/object nesting depth of a parsed JSON body, walked
+    ITERATIVELY (an explicit stack, no recursion) so the check itself
+    cannot raise RecursionError on any supported Python version.
+    MAX_JSON_DEPTH gates client bodies: deeply nested JSON is CPU-DoS
+    material and must be a deterministic 400, not dependent on whether
+    the interpreter's json parser has a recursion limit (Python 3.14
+    removed it — a 20k-deep body parses fine there and used to answer 200)."""
+    max_depth = 0
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > max_depth:
+            max_depth = depth
+        if isinstance(item, dict):
+            for v in item.values():
+                stack.append((v, depth + 1))
+        elif isinstance(item, list):
+            for v in item:
+                stack.append((v, depth + 1))
+    return max_depth
 
 
 def _json_safe(value):
@@ -965,7 +992,11 @@ def mcp_handle(
                 body = json.loads(_decode_body(event))
             except (ValueError, RecursionError):
                 # RecursionError on deeply nested JSON is also a client
-                # error (400), not a 500.
+                # error (400), not a 500. Python < 3.14 only — 3.14 parses
+                # arbitrarily deep without raising, hence the explicit
+                # depth cap below.
+                return jsonrpc_error(None, -32700, "Parse error", status=400)
+            if _json_depth(body) > MAX_JSON_DEPTH:
                 return jsonrpc_error(None, -32700, "Parse error", status=400)
             if isinstance(body, list):
                 # JSON-RPC batch: empty list is invalid, notifications

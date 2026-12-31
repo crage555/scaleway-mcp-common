@@ -2,3 +2,13 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+
+# Secret shields (issue #103, billing PR #115): local credentials and
+# key material must never land in a commit by accident.
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
