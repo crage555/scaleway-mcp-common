@@ -848,10 +848,8 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
 
 
 def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatch):
-    """CWE-532 (code scanning review): str(e) of an ordinary exception can
-    quote the rejected argument value (int() on client input) — the audit
-    error field follows the SAS-10 policy instead: RuntimeError passes,
-    everything else is the class-name-only public message."""
+    """CWE-532 (code scanning review): exception text, including RuntimeError
+    text, must not enter the audit log because it may quote client arguments."""
     import logging
 
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
@@ -894,7 +892,7 @@ def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatc
             tool_error_classes=(OSError,),
         )
         assert resp["statusCode"] == 200
-        # RuntimeError stays readable (author-clean message passes through)
+        # RuntimeError text is also excluded from the audit log
         resp = call(
             lambda name, args, event: (_ for _ in ()).throw(
                 RuntimeError("author-written: quota exhausted")
@@ -912,7 +910,8 @@ def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatc
     assert "internal-host" not in " ".join(records)
     assert "Backend error (ValueError)" in failures[0]
     assert "Backend error (OSError)" in failures[1]
-    assert "quota exhausted" in failures[2]
+    assert "Backend error (RuntimeError)" in failures[2]
+    assert "quota exhausted" not in failures[2]
 
 
 def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):

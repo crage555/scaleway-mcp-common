@@ -112,15 +112,9 @@ def _public_error(e: BaseException) -> str:
 
 
 def _audit_error(e: BaseException) -> str:
-    """Audit-log error text (CWE-532, code scanning review): str(e) of an
-    ordinary exception can embed the rejected argument value (e.g. a
-    ValueError from int() quotes the client input), which would put tool
-    arguments in the log despite the documented plaintext-argument privacy
-    guarantee (audit records only the args fingerprint). The audit error
-    therefore follows the same SAS-10 policy as the client message:
-    RuntimeError messages are author-clean and pass, everything else is
-    reduced to the class name."""
-    return str(e) if isinstance(e, RuntimeError) else _public_error(e)
+    """Audit-log error text (CWE-532): never include exception text, which
+    may quote rejected client arguments or expose backend details."""
+    return _public_error(e)
 
 
 def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
@@ -776,8 +770,8 @@ def _dispatch(
         )
         # SAS-10 (Issue #154): backend details (hosts, paths, server banners)
         # not sent to the client — RuntimeError is author-clean and may pass;
-        # everything else is truncated. CWE-532: the audit error follows the
-        # same policy (str(e) may quote rejected argument values).
+        # everything else is truncated. CWE-532: audit errors never include
+        # exception text, which may quote rejected argument values.
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
             "jsonrpc": "2.0",
