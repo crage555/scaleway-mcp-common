@@ -859,6 +859,49 @@ def test_mcp_protocol_version_header_check(monkeypatch):
     assert call()["statusCode"] == 200
 
 
+def test_cross_origin_post_rejected(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.delenv("MCP_ALLOWED_ORIGINS", raising=False)
+    body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+
+    def call(extra_headers=None, token=TOKEN, auth=True):
+        return mcp_handle(
+            _event(body=body, extra_headers=extra_headers, auth=auth),
+            None,
+            token=token,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+        )
+
+    # no Origin, no Content-Type (server-side client) -> allowed
+    assert call()["statusCode"] == 200
+    assert call({"Content-Type": "application/json"})["statusCode"] == 200
+    # browser cross-site request: Origin without allowlist -> 403
+    r = call({"Origin": "https://evil.example"})
+    assert r["statusCode"] == 403
+    assert json.loads(r["body"])["error"]["code"] == -32600
+    # simple-request content types are blocked even without Origin
+    assert call({"Content-Type": "text/plain"})["statusCode"] == 403
+    assert (
+        call({"Content-Type": "application/x-www-form-urlencoded"})["statusCode"] == 403
+    )
+    # allowlisted Origin passes (case-insensitive), unknown stays blocked
+    monkeypatch.setenv("MCP_ALLOWED_ORIGINS", "https://app.example")
+    assert call({"Origin": "https://APP.example"})["statusCode"] == 200
+    assert call({"Origin": "https://evil.example"})["statusCode"] == 403
+    # +json suffix media types stay valid
+    assert call({"Content-Type": "application/vnd.api+json"})["statusCode"] == 200
+    # also enforced in public mode (token=None) — the CWE-346 scenario
+    assert (
+        call({"Origin": "https://evil.example"}, token=None, auth=False)["statusCode"]
+        == 403
+    )
+    assert call(token=None, auth=False)["statusCode"] == 200
+
+
 def _call_with_prompts(body, **kw):
     monkeypatch = kw.pop("monkeypatch")
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
