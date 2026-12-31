@@ -451,6 +451,52 @@ def test_undeclared_exception_is_generic_500():
     assert json.loads(resp["body"])["error"]["code"] == -32603
 
 
+def test_unhandled_exception_log_has_no_sensitive_message_or_traceback(caplog):
+    import logging
+
+    caplog.set_level(logging.ERROR, logger="scw_mcp.gateway")
+
+    def call_tool(name, args, event):
+        try:
+            raise ValueError("invalid rejected value: secret-arg-2")
+        except ValueError as exc:
+            raise RuntimeError("outer callback failed") from exc
+
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "tools/call",
+            "params": {
+                "name": "ping_tool",
+                "arguments": {"n": "secret-arg-2"},
+            },
+        }
+    )
+    resp = mcp_handle(
+        _event(body=body),
+        None,
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=call_tool,
+        health_info={},
+        tool_error_classes=(),
+    )
+
+    assert resp["statusCode"] == 500
+    records = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "scw_mcp.gateway"
+    ]
+    assert records == [
+        "Unhandled exception in mcp_handle (type=RuntimeError)",
+    ]
+    assert "secret-arg-2" not in "\n".join(records)
+    assert "Traceback" not in "\n".join(records)
+
+
 def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
     import logging
 
