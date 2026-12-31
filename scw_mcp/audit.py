@@ -50,6 +50,7 @@ def hash_args(args) -> str:
 
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")  # C0 controls + DEL
+_TOOL_NAME_MAX_LEN = 120
 
 
 def _sanitize_log_field(value: str) -> str:
@@ -75,7 +76,7 @@ def audit_log(
     ok/error, duration, argument fingerprint. Never the token (not even a
     fingerprint) and never the arguments (only their hash) — Cockpit logs must
     not contain credential traces, not even derived ones (PR #123 decision)."""
-    fields = [f"tool={_sanitize_log_field(str(tool_name))}", f"ok={ok}"]
+    fields = [f"tool={_sanitize_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}", f"ok={ok}"]
     if request_id is not None:
         # security review round 2: the id is the third client-controlled
         # channel (after tool label and error field) — sanitize it too and
