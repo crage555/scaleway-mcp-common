@@ -123,6 +123,32 @@ def _audit_error(e: BaseException) -> str:
     return str(e) if isinstance(e, RuntimeError) else _public_error(e)
 
 
+def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
+    """Best-effort audit fallback for undeclared exceptions.
+
+    If tools/call raises outside the configured handled classes, the outer
+    handler still records a failure line with the same core forensic fields
+    (tool name, request id, args fingerprint)."""
+    if not isinstance(body, dict) or body.get("method") != "tools/call":
+        return
+    params = body.get("params")
+    if not isinstance(params, dict):
+        return
+    tool_name = params.get("name")
+    if not isinstance(tool_name, str) or not tool_name:
+        return
+    tool_args = params.get("arguments") or {}
+    if not isinstance(tool_args, dict):
+        tool_args = {}
+    audit_log(
+        str(tool_name),
+        ok=False,
+        error=_audit_error(e),
+        request_id=body.get("id"),
+        args_hash=hash_args(tool_args),
+    )
+
+
 def _client_ip(event: dict) -> str:
     """Client IP for the pre-auth rate limit (issue #40): X-Real-IP header
     (Scaleway overwrites it even if the client sent it — trustworthy),
@@ -985,6 +1011,7 @@ def mcp_handle(
                 f"Unsupported MCP-Protocol-Version: {pv} (supported: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)})",
                 status=400,
             )
+        body = None
         try:
             try:
                 # Scaleway usually delivers the body as a string; with
@@ -1101,7 +1128,8 @@ def mcp_handle(
                 }
             return _http_wrap(result_data)
 
-        except Exception:
+        except Exception as e:
+            _audit_unhandled_tool_call(body if isinstance(body, dict) else {}, e)
             _log.exception(
                 "Unhandled exception in mcp_handle"
             )  # full traceback to the log
