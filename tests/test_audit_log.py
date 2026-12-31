@@ -164,6 +164,34 @@ def test_audit_log_request_id_neutralizes_kv_delimiters():
     assert " tool=other" not in msg
 
 
+def test_audit_log_tool_label_neutralizes_kv_delimiters():
+    """Client-controlled tool labels must not inject extra key=value fields."""
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log("x id=forged args_sha256=forged", True)
+    finally:
+        _log.removeHandler(cap)
+    msg = cap.messages[0]
+    assert "tool=x\\x20id\\x3dforged\\x20args_sha256\\x3dforged" in msg
+    assert " id=forged " not in msg
+    assert " args_sha256=forged" not in msg
+
+
+def test_audit_log_error_field_neutralizes_kv_delimiters():
+    """Backend errors must not inject extra key=value fields."""
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        audit_log("t", False, error="failed ok=True tool=other")
+    finally:
+        _log.removeHandler(cap)
+    msg = cap.messages[0]
+    assert "error=failed\\x20ok\\x3dTrue\\x20tool\\x3dother" in msg
+    assert " ok=True " not in msg
+    assert " tool=other" not in msg
+
+
 def test_hash_args_is_stable_for_sets():
     """Security review round 2: set iteration order is not defined — the
     fingerprint must be identical for the same set built in different

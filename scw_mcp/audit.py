@@ -84,7 +84,7 @@ def audit_log(
     fingerprint) and never the arguments (only their hash) — Cockpit logs must
     not contain credential traces, not even derived ones (PR #123 decision)."""
     fields = [
-        f"tool={_sanitize_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}",
+        f"tool={_sanitize_kv_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}",
         f"ok={ok}",
     ]
     if request_id is not None:
@@ -97,7 +97,7 @@ def audit_log(
     if args_hash:
         fields.append(f"args_sha256={args_hash}")
     if error:
-        fields.append(f"error={_sanitize_log_field(error)[:120]}")
+        fields.append(f"error={_sanitize_kv_log_field(error)[:120]}")
     _log.info(
         "AUDIT %s %s",
         _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
