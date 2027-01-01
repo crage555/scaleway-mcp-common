@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 
 USER_AGENT = "scw-mcp/2.4.0"
+MAX_RESPONSE_BYTES = 5_500_000
 
 # Transient HTTP statuses worth a retry (issue #41): 501 Not Implemented and
 # 505 HTTP Version Not Supported are permanent; 429 is deliberately NOT
@@ -80,6 +81,33 @@ def install_hardened_opener() -> urllib.request.OpenerDirector:
     return OPENER
 
 
+def read_bounded(resp, max_bytes=None):
+    """Read one HTTP response without allocating beyond a fixed size.
+
+    Checks Content-Length when available, then asks the response for at most
+    one byte beyond the limit.
+    """
+    limit = MAX_RESPONSE_BYTES if max_bytes is None else max_bytes
+    headers = getattr(resp, "headers", None)
+    content_length = headers.get("Content-Length") if headers is not None else None
+    if content_length is not None:
+        try:
+            length = int(content_length)
+        except (TypeError, ValueError):
+            raise ValueError("invalid HTTP Content-Length")
+        if length > limit:
+            raise ValueError(f"HTTP response exceeds the {limit}-byte response limit")
+
+    try:
+        data = resp.read(limit + 1)
+    except TypeError:
+        # Keep compatibility with body-only test doubles that implement read()
+        data = resp.read()
+    if len(data) > limit:
+        raise ValueError(f"HTTP response exceeds the {limit}-byte response limit")
+    return data
+
+
 def http_open(url, timeout_s, data=None, headers=None, method=None):
     """One HTTP request via urllib with the shared User-Agent. Returns the open
     response object (caller closes it); `data` makes it a POST unless
@@ -106,7 +134,7 @@ def fetch_urls(urls, timeout_s, attempts=1, backoff_s=0.0, decode=False):
         for url in urls:
             try:
                 with http_open(url, timeout_s) as resp:
-                    data = resp.read()
+                    data = read_bounded(resp)
                 return data.decode("utf-8", "replace") if decode else data
             except Exception as exc:
                 last_err = exc
@@ -134,7 +162,7 @@ def _session_request(conn, target, req_headers):
         try:
             conn.request("GET", target, headers=req_headers)
             resp = conn.getresponse()
-            data = resp.read()
+            data = read_bounded(resp)
             if not 200 <= resp.status < 300:
                 raise urllib.error.HTTPError(
                     target, resp.status, resp.reason, resp.headers, io.BytesIO(data)
@@ -325,7 +353,7 @@ def request(
                 return (
                     getattr(resp, "status", None),
                     dict(resp_headers.items()) if resp_headers is not None else {},
-                    resp.read(),
+                    read_bounded(resp),
                 )
         except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
             mapped = error_mapper(exc) if error_mapper else exc

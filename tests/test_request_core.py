@@ -29,7 +29,9 @@ class _FullResp:
         self.headers = headers or {"Content-Type": "application/json"}
         self._body = body
 
-    def read(self):
+    def read(self, amount=None):
+        if amount is not None:
+            return self._body[:amount]
         return self._body
 
     def __enter__(self):
@@ -119,6 +121,16 @@ def test_request_bare_fake_yields_none_status(monkeypatch):
     monkeypatch.setattr(http_mod, "http_open", lambda *a, **k: _BareResp(b"x"))
     status, headers, body = request("GET", "https://x/y", timeout_s=5)
     assert (status, headers, body) == (None, {}, b"x")
+
+
+def test_request_rejects_oversized_response(monkeypatch):
+    monkeypatch.setattr(
+        http_mod,
+        "http_open",
+        lambda *a, **k: _FullResp(body=b"x" * (http_mod.MAX_RESPONSE_BYTES + 1)),
+    )
+    with pytest.raises(ValueError, match="response limit"):
+        request("GET", "https://x/y", timeout_s=5)
 
 
 def test_request_error_mapper_maps_before_policy(monkeypatch):

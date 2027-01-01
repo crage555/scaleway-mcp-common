@@ -64,11 +64,24 @@ def test_fetch_urls_first_success_and_last_error(monkeypatch):
         fetch_urls(["https://x/bad"], 5, attempts=2, backoff_s=0)
 
 
+def test_read_bounded_rejects_response_over_limit():
+    response = _Resp(b"x" * 11)
+    with pytest.raises(ValueError, match="response limit"):
+        http_mod.read_bounded(response, max_bytes=10)
+
+
+def test_read_bounded_accepts_response_at_limit():
+    response = _Resp(b"x" * 10)
+    assert http_mod.read_bounded(response, max_bytes=10) == b"x" * 10
+
+
 class _Resp:
     def __init__(self, data):
         self._data = data
 
-    def read(self):
+    def read(self, amount=None):
+        if amount is not None:
+            return self._data[:amount]
         return self._data
 
     def __enter__(self):
