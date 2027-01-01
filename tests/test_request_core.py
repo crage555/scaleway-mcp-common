@@ -29,7 +29,9 @@ class _FullResp:
         self.headers = headers or {"Content-Type": "application/json"}
         self._body = body
 
-    def read(self):
+    def read(self, amount=None):
+        if amount is not None:
+            return self._body[:amount]
         return self._body
 
     def __enter__(self):
@@ -88,10 +90,29 @@ def test_request_serializes_params_and_appends_query(monkeypatch):
         params={"b": "x y", "c": 2},
     )
     assert seen["url"] == "https://api.example.com/v1?a=1&b=x+y&c=2"
-    assert seen["method"] is None  # GET stays urllib's default
+    assert seen["method"] == "GET"
     assert status == 200
     assert headers["Content-Type"] == "application/json"
     assert body == b"ok"
+
+
+def test_request_explicit_get_with_body_preserves_get_method(monkeypatch):
+    seen = {}
+
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
+        seen.update(data=data, method=method)
+        return _FullResp()
+
+    monkeypatch.setattr(http_mod, "http_open", fake_open)
+    request(
+        "GET",
+        "https://api.example.com/v1/search",
+        timeout_s=5,
+        body=b'{"query":"value"}',
+        content_type="application/json",
+    )
+    assert seen["method"] == "GET"
+    assert seen["data"] == b'{"query":"value"}'
 
 
 def test_request_body_str_encoded_with_content_type(monkeypatch):
@@ -119,6 +140,16 @@ def test_request_bare_fake_yields_none_status(monkeypatch):
     monkeypatch.setattr(http_mod, "http_open", lambda *a, **k: _BareResp(b"x"))
     status, headers, body = request("GET", "https://x/y", timeout_s=5)
     assert (status, headers, body) == (None, {}, b"x")
+
+
+def test_request_rejects_oversized_response(monkeypatch):
+    monkeypatch.setattr(
+        http_mod,
+        "http_open",
+        lambda *a, **k: _FullResp(body=b"x" * (http_mod.MAX_RESPONSE_BYTES + 1)),
+    )
+    with pytest.raises(ValueError, match="response limit"):
+        request("GET", "https://x/y", timeout_s=5)
 
 
 def test_request_error_mapper_maps_before_policy(monkeypatch):
