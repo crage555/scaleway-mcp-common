@@ -296,17 +296,12 @@ def test_batch_cap_and_no_initialize_in_batch(monkeypatch):
     assert "result" in by_id[2]
 
 
-def test_oversized_batch_rejected_before_depth_walk(monkeypatch):
-    import scw_mcp.gateway as gateway
+def test_oversized_batch_rejected_before_any_traversal(monkeypatch):
     from scw_mcp.gateway import MAX_BATCH_ITEMS
 
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
 
-    def _boom(_):
-        raise RuntimeError("_json_depth must not be called for oversized batches")
-
-    monkeypatch.setattr(gateway, "_json_depth", _boom)
     big = [
         {"jsonrpc": "2.0", "id": i, "method": "ping"}
         for i in range(MAX_BATCH_ITEMS + 1)
@@ -1564,24 +1559,14 @@ def test_json_depth_cap_is_interpreter_independent():
 
 
 def test_raw_container_cap_rejects_empty_object_flood(monkeypatch):
-    """CWE-400 (code scanning alert #14, follow-up to #113): the #113 fix
-    moved the batch-length check before the depth walk, but BOTH still run
-    after json.loads — a body below the byte limit can hold millions of
-    empty objects, and the parser allocates hundreds of MB before any
-    check gets a chance. The raw-text scan now counts containers and
-    rejects > MAX_JSON_NODES BEFORE parsing."""
-    import scw_mcp.gateway as gateway
+    """CWE-400 (code scanning alert #14): the raw-text scan counts
+    containers and rejects > MAX_JSON_NODES BEFORE parsing — a body below
+    the byte limit can hold millions of empty objects, which json.loads
+    would turn into hundreds of MB before any post-parse check."""
     from scw_mcp.gateway import MAX_BATCH_ITEMS, MAX_JSON_NODES
 
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
-
-    orig_depth = gateway._json_depth
-
-    def _boom(_):
-        raise AssertionError("walked a body the pre-scan should have rejected")
-
-    monkeypatch.setattr(gateway, "_json_depth", _boom)
 
     # flood: MAX_JSON_NODES+1 empty objects, far below the 5.5 MB body cap
     flood = "[" + "{}," * MAX_JSON_NODES + "{}]"
@@ -1589,7 +1574,6 @@ def test_raw_container_cap_rejects_empty_object_flood(monkeypatch):
     resp = _call(flood)
     assert resp["statusCode"] == 400
     assert json.loads(resp["body"])["error"]["code"] == -32700
-    monkeypatch.setattr(gateway, "_json_depth", orig_depth)
 
     # a batch over MAX_BATCH_ITEMS but under the container cap still gets
     # the specific -32600 "Batch too large" (pre-scan passes, parse runs)
@@ -1614,6 +1598,36 @@ def test_raw_container_cap_rejects_empty_object_flood(monkeypatch):
         )
     )
     assert resp["statusCode"] == 200
+
+
+def test_scalar_flood_body_needs_no_post_parse_traversal(monkeypatch):
+    """CWE-400 (alert #14, final step): a body with few containers but
+    millions of scalars passes the container cap (only { and [ are
+    counted) — the old post-parse _json_depth walker queued one tuple
+    per element and could allocate unbounded memory for exactly such
+    bodies. The walker is REMOVED (the raw pre-scan already proved the
+    depth before parsing); a scalar-heavy but structurally valid request
+    is simply dispatched without any traversal pass."""
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ping_tool",
+                "arguments": {"values": list(range(200_000))},
+            },
+        }
+    )
+    assert len(body) < 5_500_000
+    assert body.count("[") + body.count("{") < 100  # few containers only
+    resp = _call(body)
+    assert resp["statusCode"] == 200
+    import scw_mcp.gateway as gateway
+
+    assert not hasattr(gateway, "_json_depth")  # the walker is gone
 
 
 def test_tools_call_structured_content_and_iserror():
