@@ -308,8 +308,9 @@ def request(
     open_method = method.upper() if method else None
 
     def _open():
-        # `method` is only passed when set: the get_with_retry test seam
-        # monkeypatches http_open with the historical 4-arg signature.
+        # An explicit method (incl. GET, CWE-436) is always forwarded so
+        # the wire verb matches the caller's intent; http_open test seams
+        # must accept the method keyword.
         if open_method is not None:
             return http_open(
                 target, timeout_s, data=data, headers=req_headers, method=open_method
