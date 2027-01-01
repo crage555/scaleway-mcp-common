@@ -1563,6 +1563,59 @@ def test_json_depth_cap_is_interpreter_independent():
     assert resp["statusCode"] == 400
 
 
+def test_raw_container_cap_rejects_empty_object_flood(monkeypatch):
+    """CWE-400 (code scanning alert #14, follow-up to #113): the #113 fix
+    moved the batch-length check before the depth walk, but BOTH still run
+    after json.loads — a body below the byte limit can hold millions of
+    empty objects, and the parser allocates hundreds of MB before any
+    check gets a chance. The raw-text scan now counts containers and
+    rejects > MAX_JSON_NODES BEFORE parsing."""
+    import scw_mcp.gateway as gateway
+    from scw_mcp.gateway import MAX_BATCH_ITEMS, MAX_JSON_NODES
+
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+
+    orig_depth = gateway._json_depth
+
+    def _boom(_):
+        raise AssertionError("walked a body the pre-scan should have rejected")
+
+    monkeypatch.setattr(gateway, "_json_depth", _boom)
+
+    # flood: MAX_JSON_NODES+1 empty objects, far below the 5.5 MB body cap
+    flood = "[" + "{}," * MAX_JSON_NODES + "{}]"
+    assert len(flood.encode()) < 5_500_000  # the point: bytes alone don't catch it
+    resp = _call(flood)
+    assert resp["statusCode"] == 400
+    assert json.loads(resp["body"])["error"]["code"] == -32700
+    monkeypatch.setattr(gateway, "_json_depth", orig_depth)
+
+    # a batch over MAX_BATCH_ITEMS but under the container cap still gets
+    # the specific -32600 "Batch too large" (pre-scan passes, parse runs)
+    big = [
+        {"jsonrpc": "2.0", "id": i, "method": "ping"}
+        for i in range(MAX_BATCH_ITEMS + 1)
+    ]
+    resp = _call(json.dumps(big))
+    assert resp["statusCode"] == 400
+    assert json.loads(resp["body"])["error"]["code"] == -32600
+
+    # container counting is string-aware: brackets inside string values
+    # must not trip the cap
+    resp = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "ping_tool", "arguments": {"q": "[" * 500}},
+            }
+        )
+    )
+    assert resp["statusCode"] == 200
+
+
 def test_tools_call_structured_content_and_iserror():
     def call_tool(name, args, event):
         return {

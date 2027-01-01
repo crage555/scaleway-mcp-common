@@ -221,7 +221,10 @@ a backend the callback pings (CWE-770).
   for declared backend errors (also on the 503 path and for the list
   callbacks — only RuntimeError messages pass through, everything else is
   reduced to the class name), malformed JSON → 400 (deeply nested bodies via an explicit depth cap —
-  interpreter-independent, Python 3.14 parses arbitrarily deep), oversized payloads →
+  interpreter-independent, Python 3.14 parses arbitrarily deep; high-breadth
+  bodies via a raw-text container cap checked BEFORE parsing, so a 5.5 MB
+  body of millions of empty objects cannot exhaust instance memory),
+  oversized payloads →
   413, unavailable backends → 503 + `Retry-After` (with audit entry).
 - **Audit & privacy**: audit log records timestamp, request id, tool,
   ok/error, duration and a SHA-256 fingerprint of the arguments (forensics) —

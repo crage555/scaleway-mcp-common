@@ -28,6 +28,10 @@ Behavior:
   supported one (default 2025-11-25).
 - POST requests with an MCP-Protocol-Version header are checked: unsupported
   version -> 400 / JSON-RPC -32020 (header absent stays allowed).
+- POST bodies are structurally pre-scanned on the RAW TEXT before parsing:
+  nesting > MAX_JSON_DEPTH (200) or > MAX_JSON_NODES (100_000) containers ->
+  400 / -32700 — bounds parse-time memory (a small body of millions of empty
+  objects cannot blow up the instance, CWE-400).
 - POST cross-origin browser requests are rejected (403, CWE-346): every
   POST must carry a JSON Content-Type (application/json or */*+json — the
   MCP Streamable HTTP convention), and a present Origin header must match
@@ -92,6 +96,13 @@ MAX_JSON_DEPTH = 200  # nesting cap, see _json_depth — interpreter-independent
 # (Python 3.14 removed the C-stack recursion limit for json.loads, so the
 # RecursionError -> 400 path no longer triggers there; the explicit cap makes
 # deeply nested JSON a 400 on every supported version).
+MAX_JSON_NODES = 100_000  # container (array+object) cap per body, see
+# _json_raw_structure_rejected — checked on the RAW TEXT before parsing:
+# a 5.5 MB body of empty objects ({} = 2 bytes) holds ~2.75M dicts, and
+# json.loads would allocate ~180 MB BEFORE any post-parse check could
+# reject it (CWE-400, code scanning). Legitimate MCP bodies stay far
+# below this: batches cap at MAX_BATCH_ITEMS, list results at
+# MAX_PAGE_LIMIT.
 MAX_PAGE_LIMIT = 10_000  # pagination cap: params.limit is clamped to this
 # (security review round 3): a limit of 10**9 forced the full list; the cap
 # matches the validate_cap treatment of client-controlled output sizes.
@@ -229,10 +240,17 @@ def _json_depth(value) -> int:
     return max_depth
 
 
-def _json_raw_nesting_exceeds(text: str, limit: int) -> bool:
-    """Check structural JSON nesting without building a Python object graph."""
+def _json_raw_structure_rejected(text: str) -> bool:
+    """Reject structurally hostile JSON on the RAW TEXT, before json.loads
+    allocates the object graph (CWE-400): nesting deeper than
+    MAX_JSON_DEPTH or more than MAX_JSON_NODES containers (arrays +
+    objects) both return True. One pass, no parsing — the container cap is
+    what bounds parse-time memory: without it a body below the byte limit
+    could expand to millions of empty dicts before any post-parse check
+    (batch cap, depth walk) gets a chance to reject it."""
     depth = 0
     max_depth = 0
+    nodes = 0
     in_string = False
     escaped = False
 
@@ -250,7 +268,8 @@ def _json_raw_nesting_exceeds(text: str, limit: int) -> bool:
         elif char in "[{":
             depth += 1
             max_depth = max(max_depth, depth)
-            if max_depth > limit:
+            nodes += 1
+            if max_depth > MAX_JSON_DEPTH or nodes > MAX_JSON_NODES:
                 return True
         elif char in "]}":
             depth = max(depth - 1, 0)
@@ -1031,7 +1050,7 @@ def mcp_handle(
                 # Scaleway usually delivers the body as a string; with
                 # isBase64Encoded it is base64-encoded.
                 raw_body = _decode_body(event)
-                if _json_raw_nesting_exceeds(raw_body, MAX_JSON_DEPTH):
+                if _json_raw_structure_rejected(raw_body):
                     return jsonrpc_error(None, -32700, "Parse error", status=400)
                 body = json.loads(raw_body)
             except (ValueError, RecursionError):
