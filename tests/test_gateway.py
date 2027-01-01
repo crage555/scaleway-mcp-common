@@ -496,10 +496,8 @@ def test_unhandled_exception_log_has_no_sensitive_message_or_traceback(caplog):
     assert "Traceback" not in "\n".join(records)
 
 
-def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
+def test_undeclared_exception_is_audited_without_argument_data(caplog):
     import logging
-
-    from scw_mcp.audit import hash_args
 
     caplog.set_level(logging.INFO, logger="scw_mcp.audit")
     caplog.handler.setLevel(logging.INFO)
@@ -534,7 +532,7 @@ def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
     assert "tool=ping_tool" in msg
     assert "ok=False" in msg
     assert "id=99" in msg
-    assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
+    assert "args_sha256=" not in msg
     assert "secret-value" not in msg
     assert "Backend error (KeyError)" in msg
 
@@ -586,7 +584,7 @@ def test_rate_limit_429(monkeypatch):
     assert resp["headers"]["Retry-After"] == "60"
 
 
-def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
+def test_preauth_ip_limit_429_before_auth_and_health(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "2")
     monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
     monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
@@ -610,8 +608,8 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
     assert resp["statusCode"] == 429
     assert resp["headers"]["Retry-After"] == "60"
     assert json.loads(resp["body"])["error"]["code"] == -32000
-    # /health stays reachable despite a full pre-auth bucket (public monitoring)
-    assert call(method="GET", path="/health", auth=False)["statusCode"] == 200
+    # /health is also protected despite a full pre-auth bucket (public monitoring)
+    assert call(method="GET", path="/health", auth=False)["statusCode"] == 429
     # .well-known metadata is public but NOT exempt from the pre-auth limit
     r = call(method="GET", path="/.well-known/oauth-protected-resource", auth=False)
     assert r["statusCode"] == 429
@@ -645,6 +643,43 @@ def test_preauth_ip_limit_429_before_auth_and_health_exempt(monkeypatch):
         )["statusCode"]
         == 401
     )
+
+
+def test_health_readiness_callback_runs_only_after_both_limits(monkeypatch):
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    monkeypatch.setenv("HEALTH_PROBE_MIN_INTERVAL_S", "0")
+    calls = []
+
+    def readiness():
+        calls.append(1)
+        return {"ready": True}
+
+    def call(auth):
+        return mcp_handle(
+            _event(method="GET", path="/health", auth=auth),
+            None,
+            token=TOKEN,
+            tools=TOOLS,
+            server_info=SERVER_INFO,
+            call_tool=lambda *a: None,
+            health_info={},
+            readiness=readiness,
+        )
+
+    # Public health is limited before its callback.
+    assert call(auth=False)["statusCode"] == 200
+    assert call(auth=False)["statusCode"] == 429
+    assert len(calls) == 1
+
+    monkeypatch.setattr("scw_mcp.ratelimit._PREAUTH_BUCKETS", {})
+    monkeypatch.setattr("scw_mcp.ratelimit._RATE_BUCKETS", {})
+    # Valid-auth health is also limited by the per-token bucket before the callback.
+    assert call(auth=True)["statusCode"] == 200
+    assert call(auth=True)["statusCode"] == 429
+    assert len(calls) == 2
 
 
 def test_429_preauth_and_token_carry_data_retry_after(monkeypatch):
@@ -809,10 +844,8 @@ def test_head_dispatches_like_get(monkeypatch):
     assert "remotes" in json.loads(resp["body"])
 
 
-def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
+def test_audit_log_enriched_with_id_and_duration_without_arguments(caplog, monkeypatch):
     import logging
-
-    from scw_mcp.audit import hash_args
 
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
@@ -843,15 +876,12 @@ def test_audit_log_enriched_with_id_duration_args_hash(caplog, monkeypatch):
     msg = records[0]
     assert "id=42" in msg
     assert "dur_ms=" in msg
-    assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
     assert "secret-value" not in msg  # arguments never in plaintext
 
 
 def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatch):
-    """CWE-532 (code scanning review): str(e) of an ordinary exception can
-    quote the rejected argument value (int() on client input) — the audit
-    error field follows the SAS-10 policy instead: RuntimeError passes,
-    everything else is the class-name-only public message."""
+    """CWE-532 (code scanning review): exception text, including RuntimeError
+    text, must not enter the audit log because it may quote client arguments."""
     import logging
 
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
@@ -894,7 +924,7 @@ def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatc
             tool_error_classes=(OSError,),
         )
         assert resp["statusCode"] == 200
-        # RuntimeError stays readable (author-clean message passes through)
+        # RuntimeError text is also excluded from the audit log
         resp = call(
             lambda name, args, event: (_ for _ in ()).throw(
                 RuntimeError("author-written: quota exhausted")
@@ -912,7 +942,8 @@ def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatc
     assert "internal-host" not in " ".join(records)
     assert "Backend error (ValueError)" in failures[0]
     assert "Backend error (OSError)" in failures[1]
-    assert "quota exhausted" in failures[2]
+    assert "Backend error (RuntimeError)" in failures[2]
+    assert "quota exhausted" not in failures[2]
 
 
 def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
@@ -1299,9 +1330,9 @@ def test_health_readiness_raising_degrades_not_crashes(monkeypatch):
 
 
 def test_health_readiness_probe_throttled(monkeypatch):
-    """CWE-770 (code scanning review): /health is exempt from the pre-auth
-    rate limit (issue #33), so the readiness callback — which may probe a
-    backend — gets its own per-callback throttle: at most one probe per
+    """CWE-770 (code scanning review): /health is behind the pre-auth
+    and post-auth limits, and the readiness callback — which may probe a
+    backend — also gets its own per-callback throttle: at most one probe per
     HEALTH_PROBE_MIN_INTERVAL_S (default 10s), cached result in between;
     0 restores probe-every-call behavior."""
     from scw_mcp import gateway as gateway_mod
@@ -2274,5 +2305,61 @@ def test_list_success_is_audited_with_duration():
         assert len(audited) == 1
         assert "ok=True" in audited[0]
         assert "dur_ms=" in audited[0]
+    finally:
+        _log.removeHandler(cap)
+
+
+def test_resource_read_audit_label_does_not_include_uri():
+    import logging
+
+    from scw_mcp.audit import _log
+
+    class _Capture(logging.Handler):
+        def __init__(self):
+            super().__init__(level=logging.INFO)
+            self.messages = []
+
+        def emit(self, record):
+            self.messages.append(record.getMessage())
+
+    secret_uri = "secret://tenant/private-token?account=hidden"
+    cap = _Capture()
+    _log.addHandler(cap)
+    try:
+        success_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "resources/read",
+                "params": {"uri": secret_uri},
+            }
+        )
+        success = _rpc(
+            _call(
+                success_body,
+                read_resource=lambda uri: {"uri": uri, "text": "hi"},
+            )
+        )
+        assert success["result"]["contents"][0]["text"] == "hi"
+
+        failure_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": {"uri": secret_uri},
+            }
+        )
+
+        def fail_read(uri):
+            raise RuntimeError("author-controlled failure")
+
+        _rpc(_call(failure_body, read_resource=fail_read))
+        audited = [m for m in cap.messages if "resources/read" in m]
+        assert len(audited) == 2
+        assert all(secret_uri not in message for message in audited)
+        assert all("private-token" not in message for message in audited)
+        assert "ok=True" in audited[0]
+        assert "ok=False" in audited[1]
     finally:
         _log.removeHandler(cap)
