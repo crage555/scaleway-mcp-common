@@ -25,8 +25,8 @@ and active with the current defaults (v2.4.0) once the function bundles
 - [ ] Unknown `.well-known` discovery paths (e.g. `/.well-known/openid-configuration`,
   which AS discovery per the MCP spec probes) answer **404**, never the 401
   challenge — a 401 there aborts platform auth auto-detection (issue #60)
-- [ ] Both `.well-known` endpoints count against the pre-auth per-IP rate
-  limit (only `/health` is exempt, issue #33): >120 requests within 60s from
+- [ ] `.well-known` endpoints and `/health` count against the pre-auth per-IP rate
+  limit: >120 requests within 60s from
   one IP → **429** with `Retry-After`
 - [ ] POST with a Host header outside the hostname grammar (quotes, CR/LF,
   spaces) → the challenge carries **no `resource_metadata` at all** (charset
@@ -97,7 +97,7 @@ and active with the current defaults (v2.4.0) once the function bundles
   (never `200 []` — JSON-RPC 2.0 forbids an empty response array)
 
 ## Audit
-- [ ] Function logs contain `AUDIT ... id=... dur_ms=... args_sha256=...` per
+- [ ] Function logs contain `AUDIT ... id=... dur_ms=...` per
   `tools/call` / `resources/read` / `prompts/get` — the list endpoints
   (`resources/list`, `resources/templates/list`, `prompts/list`) audit
   successes and failures with `dur_ms` too — and never the token or

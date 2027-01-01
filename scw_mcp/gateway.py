@@ -56,8 +56,9 @@ Behavior:
   OAuth flow (issue #60; supersedes the issue #30 minimal document). With an
   external MCP_AUTHORIZATION_SERVER the referenced AS owns its own discovery
   documents.
-- Only /health is deliberately exempt from the pre-auth rate limit (issue #33);
-  its readiness callback is throttled separately (HEALTH_PROBE_MIN_INTERVAL_S,
+- /health is subject to the pre-auth per-IP rate limit and, when valid
+  credentials are supplied, the post-auth per-token limit. Its readiness callback
+  is also throttled separately (HEALTH_PROBE_MIN_INTERVAL_S,
   default 10s, cached between probes) so a /health flood cannot hammer the
   backend the callback probes (CWE-770).
 """
@@ -73,7 +74,7 @@ import time
 import weakref
 from collections.abc import Callable
 
-from .audit import audit_log, hash_args
+from .audit import audit_log
 from .auth import check_auth, unauthorized
 from .ratelimit import (
     DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE,
@@ -112,15 +113,9 @@ def _public_error(e: BaseException) -> str:
 
 
 def _audit_error(e: BaseException) -> str:
-    """Audit-log error text (CWE-532, code scanning review): str(e) of an
-    ordinary exception can embed the rejected argument value (e.g. a
-    ValueError from int() quotes the client input), which would put tool
-    arguments in the log despite the documented plaintext-argument privacy
-    guarantee (audit records only the args fingerprint). The audit error
-    therefore follows the same SAS-10 policy as the client message:
-    RuntimeError messages are author-clean and pass, everything else is
-    reduced to the class name."""
-    return str(e) if isinstance(e, RuntimeError) else _public_error(e)
+    """Audit-log error text (CWE-532): never include exception text, which
+    may quote rejected client arguments or expose backend details."""
+    return _public_error(e)
 
 
 def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
@@ -128,7 +123,7 @@ def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
 
     If tools/call raises outside the configured handled classes, the outer
     handler still records a failure line with the same core forensic fields
-    (tool name, request id, args fingerprint)."""
+    (tool name, request id, duration-free core fields)."""
     if not isinstance(body, dict) or body.get("method") != "tools/call":
         return
     params = body.get("params")
@@ -137,15 +132,11 @@ def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
     tool_name = params.get("name")
     if not isinstance(tool_name, str) or not tool_name:
         return
-    tool_args = params.get("arguments") or {}
-    if not isinstance(tool_args, dict):
-        tool_args = {}
     audit_log(
         str(tool_name),
         ok=False,
         error=_audit_error(e),
         request_id=body.get("id"),
-        args_hash=hash_args(tool_args),
     )
 
 
@@ -301,13 +292,12 @@ def _health_response(health_info: dict, readiness: Callable[[], dict] | None) ->
     Decimal) is stringified instead of crashing json.dumps — /health is the
     monitoring endpoint and must answer JSON, never crash with a raw
     platform 500 (issue #48).
-    CWE-770 (code scanning review): /health is deliberately exempt from the
-    pre-auth rate limit (issue #33, monitoring without token) — but the
-    readiness callback may probe a backend, so an unauthenticated caller
-    could trigger backend operations on every request. The callback runs
-    at most once per HEALTH_PROBE_MIN_INTERVAL_S per instance and callback
-    (default 10s, 0 = probe every call); between probes the last result is
-    served from the per-callback cache."""
+    CWE-770 (code scanning review): /health passes the pre-auth per-IP limit
+    and, for valid credentials, the per-token limit before this callback
+    runs. The callback also runs at most once per
+    HEALTH_PROBE_MIN_INTERVAL_S per instance and callback (default 10s,
+    0 = probe every call); between probes the last result is served from
+    the per-callback cache."""
     extra: dict = {}
     ready = True
     if readiness is not None:
@@ -471,7 +461,7 @@ def _dispatch(
     # JSON-RPC: if the request lacks an id, it is null in the response (not 1)
     request_id = body.get("id")
 
-    def _audit(tool_label, ok, error="", args_hash=None, started=None):
+    def _audit(tool_label, ok, error="", started=None):
         audit_log(
             tool_label,
             ok=ok,
@@ -482,7 +472,6 @@ def _dispatch(
                 if started is not None
                 else None
             ),
-            args_hash=args_hash,
         )
 
     def _run_list(label, fn):
@@ -619,7 +608,6 @@ def _dispatch(
                 "error": {"code": -32602, "message": "params.name is missing."},
             }
         args = params.get("arguments") or {}
-        args_hash = hash_args(args)
         started = time.monotonic()
         try:
             res = get_prompt(name, args) if get_prompt else None
@@ -628,7 +616,6 @@ def _dispatch(
                 f"prompts/get {name[:60]}",
                 ok=False,
                 error=_audit_error(e),
-                args_hash=args_hash,
                 started=started,
             )
             # SAS-10 applies to the 503 path as well: RuntimeError subclasses
@@ -646,7 +633,6 @@ def _dispatch(
                 f"prompts/get {name[:60]}",
                 ok=False,
                 error=_audit_error(e),
-                args_hash=args_hash,
                 started=started,
             )
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
@@ -661,9 +647,7 @@ def _dispatch(
                 "id": request_id,
                 "error": {"code": -32601, "message": f"Prompt not found: {name[:120]}"},
             }
-        _audit(
-            f"prompts/get {name[:60]}", ok=True, args_hash=args_hash, started=started
-        )
+        _audit(f"prompts/get {name[:60]}", ok=True, started=started)
         return {"jsonrpc": "2.0", "id": request_id, "result": res}
     if mcp_method == "resources/list":
         items, err = _run_list("resources/list", list_resources)
@@ -695,7 +679,7 @@ def _dispatch(
             res = read_resource(uri) if read_resource else None
         except unavailable_exceptions as e:
             _audit(
-                f"resources/read {uri[:60]}",
+                "resources/read",
                 ok=False,
                 error=_audit_error(e),
                 started=started,
@@ -709,7 +693,7 @@ def _dispatch(
             }
         except tool_error_classes as e:
             _audit(
-                f"resources/read {uri[:60]}",
+                "resources/read",
                 ok=False,
                 error=_audit_error(e),
                 started=started,
@@ -729,7 +713,7 @@ def _dispatch(
                     "message": f"Resource not found: {uri[:120]}",
                 },
             }
-        _audit(f"resources/read {uri[:60]}", ok=True, started=started)
+        _audit("resources/read", ok=True, started=started)
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -747,7 +731,6 @@ def _dispatch(
             "error": {"code": -32602, "message": "params.name is missing."},
         }
     tool_args = params.get("arguments") or {}
-    args_hash = hash_args(tool_args)
     started = time.monotonic()
     try:
         text = call_tool(tool_name, tool_args, event)
@@ -756,7 +739,6 @@ def _dispatch(
             str(tool_name),
             ok=False,
             error=_audit_error(e),
-            args_hash=args_hash,
             started=started,
         )
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
@@ -771,13 +753,12 @@ def _dispatch(
             str(tool_name),
             ok=False,
             error=_audit_error(e),
-            args_hash=args_hash,
             started=started,
         )
         # SAS-10 (Issue #154): backend details (hosts, paths, server banners)
         # not sent to the client — RuntimeError is author-clean and may pass;
-        # everything else is truncated. CWE-532: the audit error follows the
-        # same policy (str(e) may quote rejected argument values).
+        # everything else is truncated. CWE-532: audit errors never include
+        # exception text, which may quote rejected argument values.
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
         return {
             "jsonrpc": "2.0",
@@ -791,7 +772,6 @@ def _dispatch(
             str(tool_name),
             ok=False,
             error=_audit_error(e),
-            args_hash=args_hash,
             started=started,
         )
         return {
@@ -808,7 +788,7 @@ def _dispatch(
             "id": request_id,
             "error": {"code": -32601, "message": f"Tool {tool_name} not found."},
         }
-    _audit(str(tool_name), ok=True, args_hash=args_hash, started=started)
+    _audit(str(tool_name), ok=True, started=started)
     # call_tool may return a plain str or a dict {"text": str, "isError"?: bool,
     # "structuredContent"?: dict} for MCP structured output (2025-06-18).
     result = {"content": [{"type": "text", "text": text}], "isError": False}
@@ -902,24 +882,29 @@ def mcp_handle(
             None, -32602, "Payload too large (max ~5.5 MiB)", status=413
         )
 
-    # GET /health is public (monitoring without token); other GET traffic
-    # needs a valid Bearer like POST.
-    if method == "GET" and path.rstrip("/").endswith("/health"):
-        return _health_response(health_info, readiness)
-
     # Pre-auth rate limit per client IP BEFORE auth (blowhorn pattern):
-    # protects fail-closed/public mode from 401 floods. /health above stays
-    # exempt (monitoring without token). Counts once per HTTP request —
-    # batch items dispatch with _skip_rate_limits=True (issue #38).
+    # protects public endpoints and runs before readiness callbacks.
     if not _skip_rate_limits and preauth_rate_limit_hit(_client_ip(event)):
         limit = env_int(
             "PREAUTH_RATE_LIMIT_PER_MINUTE", DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE
         )
         return _rate_limited(limit, "per IP, pre-auth")
 
+    # GET /health is public (monitoring without token); other GET traffic
+    # needs a valid Bearer like POST.
+    if method == "GET" and path.rstrip("/").endswith("/health"):
+        if (
+            token is not None
+            and check_auth(event, token)
+            and not _skip_rate_limits
+            and rate_limit_hit(token)
+        ):
+            limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
+            return _rate_limited(limit, "per token")
+        return _health_response(health_info, readiness)
+
     # RFC 9728: protected resource metadata document, public (no token), but
-    # served AFTER the pre-auth rate limit (deliberate policy: only /health
-    # is exempt; see issue #33). Only served when an authorization server is
+    # served AFTER the pre-auth rate limit. Only served when an authorization server is
     # configured (issue #60, final step): the MCP spec requires a PRM to list
     # >= 1 authorization_servers — a static-token deployment has none, and a
     # PRM without the field makes platform authenticators assume an
