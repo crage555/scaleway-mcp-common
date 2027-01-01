@@ -555,30 +555,28 @@ def _dispatch(
     if mcp_method == "ping":
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if mcp_method == "logging/setLevel":
-        # MCP spec: client sets the server log level (RFC 5424 severities)
+        # MCP spec: validate the RFC 5424 severity, but do not let a request
+        # change process-wide logging configuration on a warm server instance.
         level = (body.get("params") or {}).get("level")
-        # RFC 5424 severity order (debug < ... < emergency) — alert and
-        # emergency step above ERROR/CRITICAL (security review round 2:
-        # alert==ERROR and emergency==CRITICAL were not monotonic).
-        # logging/setLevel configures the ROOT logger: process-wide for all
-        # clients of the warm instance, it is a deliberate global switch.
-        levels = {
-            "debug": logging.DEBUG,
-            "info": logging.INFO,
-            "notice": 25,
-            "warning": logging.WARNING,
-            "error": logging.ERROR,
-            "critical": logging.CRITICAL,
-            "alert": 60,
-            "emergency": 70,
+        valid_levels = {
+            "debug",
+            "info",
+            "notice",
+            "warning",
+            "error",
+            "critical",
+            "alert",
+            "emergency",
         }
-        if level not in levels:
+        # isinstance first: an unhashable level (dict/list from malformed
+        # JSON) would raise TypeError on the set lookup -> generic 500,
+        # but a bad level is a -32602 client error per this method's contract
+        if not isinstance(level, str) or level not in valid_levels:
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "error": {"code": -32602, "message": f"Invalid log level: {level!r}"},
             }
-        logging.getLogger().setLevel(levels[level])  # function-process root logger
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if mcp_method == "tools/list":
         page, err = _paginate(tools, body.get("params") or {}, request_id, "tools")

@@ -1209,6 +1209,12 @@ def test_prompts_not_advertised_without_callbacks(monkeypatch):
 def test_logging_setlevel_and_notifications_initialized(monkeypatch):
     monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    import logging
+
+    root = logging.getLogger()
+    gateway_logger = logging.getLogger("scw_mcp.gateway")
+    root_previous = root.level
+    gateway_previous = gateway_logger.level
     # logging capability advertised
     r = _call(
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
@@ -1227,6 +1233,8 @@ def test_logging_setlevel_and_notifications_initialized(monkeypatch):
     )
     assert r["statusCode"] == 200
     assert json.loads(r["body"])["result"] == {}
+    assert root.level == root_previous
+    assert gateway_logger.level == gateway_previous
     # invalid level -> -32602
     r = _call(
         json.dumps(
@@ -1238,6 +1246,19 @@ def test_logging_setlevel_and_notifications_initialized(monkeypatch):
             }
         )
     )
+    assert json.loads(r["body"])["error"]["code"] == -32602
+    # unhashable level (dict) must be -32602 too, not a TypeError -> 500
+    r = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "logging/setLevel",
+                "params": {"level": {"a": 1}},
+            }
+        )
+    )
+    assert r["statusCode"] == 200
     assert json.loads(r["body"])["error"]["code"] == -32602
     # notifications/initialized -> 202 (correctly acknowledged, no result body)
     r = _call(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
@@ -2240,20 +2261,14 @@ def test_list_callbacks_share_the_call_failure_discipline():
     assert resp["statusCode"] == 503
 
 
-def test_logging_setlevel_severity_is_monotonic():
-    """RFC 5424: alert is more severe than error, emergency above critical —
-    the old mapping (alert=ERROR, emergency=CRITICAL) was not monotonic."""
+def test_logging_setlevel_does_not_change_process_logging():
+    """A client request must not change logging for warm-server callers."""
     import logging
 
     root = logging.getLogger()
     previous = root.level
     try:
-        for level, expected in (
-            ("error", logging.ERROR),
-            ("critical", logging.CRITICAL),
-            ("alert", 60),
-            ("emergency", 70),
-        ):
+        for level in ("error", "critical", "alert", "emergency"):
             _call(
                 json.dumps(
                     {
@@ -2264,8 +2279,7 @@ def test_logging_setlevel_severity_is_monotonic():
                     }
                 )
             )
-            assert root.level == expected, level
-        assert root.level > logging.CRITICAL
+            assert root.level == previous, level
     finally:
         root.setLevel(previous)
 
