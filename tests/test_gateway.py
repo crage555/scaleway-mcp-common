@@ -536,7 +536,7 @@ def test_undeclared_exception_is_audited_with_tool_id_and_args_hash(caplog):
     assert "id=99" in msg
     assert f"args_sha256={hash_args({'q': 'secret-value'})}" in msg
     assert "secret-value" not in msg
-    assert "Backend error (KeyError)" in msg
+    assert r"Backend\x20error\x20(KeyError)" in msg
 
 
 def test_resources_list_read_templates():
@@ -910,9 +910,9 @@ def test_audit_log_error_field_has_no_exception_argument_text(caplog, monkeypatc
     assert len(failures) == 3
     assert "secret-arg-1" not in " ".join(records)
     assert "internal-host" not in " ".join(records)
-    assert "Backend error (ValueError)" in failures[0]
-    assert "Backend error (OSError)" in failures[1]
-    assert "quota exhausted" in failures[2]
+    assert r"Backend\x20error\x20(ValueError)" in failures[0]
+    assert r"Backend\x20error\x20(OSError)" in failures[1]
+    assert r"quota\x20exhausted" in failures[2]
 
 
 def test_rfc9728_well_known_metadata_and_www_authenticate(monkeypatch):
