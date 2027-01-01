@@ -93,8 +93,8 @@ def read_bounded(resp, max_bytes=None):
     if content_length is not None:
         try:
             length = int(content_length)
-        except (TypeError, ValueError):
-            raise ValueError("invalid HTTP Content-Length")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid HTTP Content-Length") from exc
         if length > limit:
             raise ValueError(f"HTTP response exceeds the {limit}-byte response limit")
 
