@@ -193,6 +193,7 @@ a backend the callback pings (CWE-770).
 | `RATE_LIMIT_PER_MINUTE` | 60 | Per-token sliding window (after auth); `0` disables |
 | `PREAUTH_RATE_LIMIT_PER_MINUTE` | 120 | Per-client-IP sliding window (before auth); `0` disables |
 | `RATE_LIMIT_MAX_BUCKETS` | 10000 | Cap for the in-memory bucket tables (sweep + oldest-first eviction) |
+| `MAX_RESPONSE_BYTES` | 5500000 | Cap for upstream response bodies read via `request`/`request_json`/`get_with_retry`/`fetch_urls`/`fetch_many` — bigger responses raise `ValueError` instead of exhausting instance memory (CWE-770); raise only for consumers with legitimately larger upstream payloads |
 | `TRUST_X_FORWARDED_FOR` | off | `1` = honor `X-Forwarded-For` for the client IP (only behind an own trusted reverse proxy; see [trust model](#security--hardening-highlights)) |
 | `MCP_PUBLIC_BASE_URL` | Host header | Public base URL for the SEP-2127 server card `remotes` and — with a configured AS — the OAuth metadata documents and `resource_metadata` |
 | `MCP_SERVER_CARD_NAME` | `scw-mcp/<name>` | SEP-2127 card name (reverse-DNS, e.g. `com.example/billing`) |
@@ -239,7 +240,11 @@ a backend the callback pings (CWE-770).
   redirects to a foreign origin **or a plaintext downgrade** (https→http on
   the same host) rejected (no credential leak via redirect), and only
   absolute `http(s)://` URLs accepted — `file://`, `ftp://` etc. are
-  rejected at the `http_open` choke point. The hardened opener is used
+  rejected at the `http_open` choke point. Upstream responses are read
+  through a size cap (`MAX_RESPONSE_BYTES`, default 5.5 MB): a compromised
+  or attacker-controlled upstream returning an arbitrarily large or
+  streaming body gets a `ValueError` instead of exhausting the instance
+  (CWE-770). The hardened opener is used
   **explicitly** by the helpers; importing the package no longer installs
   it globally — code calling `urllib.request.urlopen()` directly gets the
   stdlib default opener unless the consumer opts in with

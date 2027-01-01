@@ -22,7 +22,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .validate import env_int
+
 USER_AGENT = "scw-mcp/2.4.0"
+# default cap for upstream response bodies (CWE-770): overridable per
+# deployment via the MAX_RESPONSE_BYTES env var — see read_bounded
 MAX_RESPONSE_BYTES = 5_500_000
 
 # Transient HTTP statuses worth a retry (issue #41): 501 Not Implemented and
@@ -85,9 +89,17 @@ def read_bounded(resp, max_bytes=None):
     """Read one HTTP response without allocating beyond a fixed size.
 
     Checks Content-Length when available, then asks the response for at most
-    one byte beyond the limit.
+    one byte beyond the limit — the read() gate also catches lying
+    Content-Lengths, chunked encoding and endless streams (CWE-770).
+    The limit defaults to the MAX_RESPONSE_BYTES env var (fallback
+    5_500_000) so consumers with legitimately larger upstream payloads
+    can raise it; an explicit max_bytes argument always wins.
     """
-    limit = MAX_RESPONSE_BYTES if max_bytes is None else max_bytes
+    limit = (
+        max_bytes
+        if max_bytes is not None
+        else env_int("MAX_RESPONSE_BYTES", MAX_RESPONSE_BYTES)
+    )
     headers = getattr(resp, "headers", None)
     content_length = headers.get("Content-Length") if headers is not None else None
     if content_length is not None:
@@ -98,11 +110,7 @@ def read_bounded(resp, max_bytes=None):
         if length > limit:
             raise ValueError(f"HTTP response exceeds the {limit}-byte response limit")
 
-    try:
-        data = resp.read(limit + 1)
-    except TypeError:
-        # Keep compatibility with body-only test doubles that implement read()
-        data = resp.read()
+    data = resp.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"HTTP response exceeds the {limit}-byte response limit")
     return data
