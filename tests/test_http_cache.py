@@ -75,6 +75,32 @@ def test_read_bounded_accepts_response_at_limit():
     assert http_mod.read_bounded(response, max_bytes=10) == b"x" * 10
 
 
+def test_read_bounded_limit_env_override(monkeypatch):
+    """MAX_RESPONSE_BYTES env var raises the default cap — consumers with
+    legitimately larger upstream payloads are not cut off at 5.5 MB."""
+    monkeypatch.setenv("MAX_RESPONSE_BYTES", "100")
+    resp_default = _Resp(b"x" * 100)
+    assert http_mod.read_bounded(resp_default) == b"x" * 100
+    with pytest.raises(ValueError, match="response limit"):
+        http_mod.read_bounded(_Resp(b"x" * 101))
+    # an explicit max_bytes argument still wins over the env var
+    with pytest.raises(ValueError, match="response limit"):
+        http_mod.read_bounded(_Resp(b"x" * 11), max_bytes=10)
+
+
+def test_read_bounded_requires_amount_aware_read():
+    """No unbounded fallback: a response object whose read() takes no
+    argument (the historical test seam) is a TypeError, not a silent
+    full read — the CWE-770 pattern must not reappear."""
+
+    class _Argless:
+        def read(self):
+            return b"x" * 100
+
+    with pytest.raises(TypeError):
+        http_mod.read_bounded(_Argless(), max_bytes=10)
+
+
 class _Resp:
     def __init__(self, data):
         self._data = data
@@ -256,8 +282,8 @@ class _Resp:
     def __init__(self, data=b"ok"):
         self._data = data
 
-    def read(self):
-        return self._data
+    def read(self, amount=None):
+        return self._data[:amount] if amount is not None else self._data
 
     def __enter__(self):
         return self

@@ -47,8 +47,8 @@ class _BareResp:
     def __init__(self, body=b"bare"):
         self._body = body
 
-    def read(self):
-        return self._body
+    def read(self, amount=None):
+        return self._body[:amount] if amount is not None else self._body
 
     def __enter__(self):
         return self
