@@ -97,7 +97,7 @@ and active with the current defaults (v2.4.0) once the function bundles
   (never `200 []` — JSON-RPC 2.0 forbids an empty response array)
 
 ## Audit
-- [ ] Function logs contain `AUDIT ... id=... dur_ms=... args_sha256=...` per
+- [ ] Function logs contain `AUDIT ... id=... dur_ms=...` per
   `tools/call` / `resources/read` / `prompts/get` — the list endpoints
   (`resources/list`, `resources/templates/list`, `prompts/list`) audit
   successes and failures with `dur_ms` too — and never the token or

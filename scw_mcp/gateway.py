@@ -74,7 +74,7 @@ import time
 import weakref
 from collections.abc import Callable
 
-from .audit import audit_log, hash_args
+from .audit import audit_log
 from .auth import check_auth, unauthorized
 from .ratelimit import (
     DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE,
@@ -123,7 +123,7 @@ def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
 
     If tools/call raises outside the configured handled classes, the outer
     handler still records a failure line with the same core forensic fields
-    (tool name, request id, args fingerprint)."""
+    (tool name, request id, duration-free core fields)."""
     if not isinstance(body, dict) or body.get("method") != "tools/call":
         return
     params = body.get("params")
@@ -132,15 +132,11 @@ def _audit_unhandled_tool_call(body: dict, e: BaseException) -> None:
     tool_name = params.get("name")
     if not isinstance(tool_name, str) or not tool_name:
         return
-    tool_args = params.get("arguments") or {}
-    if not isinstance(tool_args, dict):
-        tool_args = {}
     audit_log(
         str(tool_name),
         ok=False,
         error=_audit_error(e),
         request_id=body.get("id"),
-        args_hash=hash_args(tool_args),
     )
 
 
@@ -465,7 +461,7 @@ def _dispatch(
     # JSON-RPC: if the request lacks an id, it is null in the response (not 1)
     request_id = body.get("id")
 
-    def _audit(tool_label, ok, error="", args_hash=None, started=None):
+    def _audit(tool_label, ok, error="", started=None):
         audit_log(
             tool_label,
             ok=ok,
@@ -476,7 +472,6 @@ def _dispatch(
                 if started is not None
                 else None
             ),
-            args_hash=args_hash,
         )
 
     def _run_list(label, fn):
@@ -613,7 +608,6 @@ def _dispatch(
                 "error": {"code": -32602, "message": "params.name is missing."},
             }
         args = params.get("arguments") or {}
-        args_hash = hash_args(args)
         started = time.monotonic()
         try:
             res = get_prompt(name, args) if get_prompt else None
@@ -622,7 +616,6 @@ def _dispatch(
                 f"prompts/get {name[:60]}",
                 ok=False,
                 error=_audit_error(e),
-                args_hash=args_hash,
                 started=started,
             )
             # SAS-10 applies to the 503 path as well: RuntimeError subclasses
@@ -640,7 +633,6 @@ def _dispatch(
                 f"prompts/get {name[:60]}",
                 ok=False,
                 error=_audit_error(e),
-                args_hash=args_hash,
                 started=started,
             )
             msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
@@ -655,9 +647,7 @@ def _dispatch(
                 "id": request_id,
                 "error": {"code": -32601, "message": f"Prompt not found: {name[:120]}"},
             }
-        _audit(
-            f"prompts/get {name[:60]}", ok=True, args_hash=args_hash, started=started
-        )
+        _audit(f"prompts/get {name[:60]}", ok=True, started=started)
         return {"jsonrpc": "2.0", "id": request_id, "result": res}
     if mcp_method == "resources/list":
         items, err = _run_list("resources/list", list_resources)
@@ -741,7 +731,6 @@ def _dispatch(
             "error": {"code": -32602, "message": "params.name is missing."},
         }
     tool_args = params.get("arguments") or {}
-    args_hash = hash_args(tool_args)
     started = time.monotonic()
     try:
         text = call_tool(tool_name, tool_args, event)
@@ -750,7 +739,6 @@ def _dispatch(
             str(tool_name),
             ok=False,
             error=_audit_error(e),
-            args_hash=args_hash,
             started=started,
         )
         msg = str(e) if isinstance(e, RuntimeError) else _public_error(e)
@@ -765,7 +753,6 @@ def _dispatch(
             str(tool_name),
             ok=False,
             error=_audit_error(e),
-            args_hash=args_hash,
             started=started,
         )
         # SAS-10 (Issue #154): backend details (hosts, paths, server banners)
@@ -785,7 +772,6 @@ def _dispatch(
             str(tool_name),
             ok=False,
             error=_audit_error(e),
-            args_hash=args_hash,
             started=started,
         )
         return {
@@ -802,7 +788,7 @@ def _dispatch(
             "id": request_id,
             "error": {"code": -32601, "message": f"Tool {tool_name} not found."},
         }
-    _audit(str(tool_name), ok=True, args_hash=args_hash, started=started)
+    _audit(str(tool_name), ok=True, started=started)
     # call_tool may return a plain str or a dict {"text": str, "isError"?: bool,
     # "structuredContent"?: dict} for MCP structured output (2025-06-18).
     result = {"content": [{"type": "text", "text": text}], "isError": False}

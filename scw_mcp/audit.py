@@ -77,12 +77,10 @@ def audit_log(
     error: str = "",
     request_id=None,
     duration_ms: int | None = None,
-    args_hash: str | None = None,
 ) -> None:
     """Audit log per tools/call / resources/read: timestamp, request id, tool,
-    ok/error, duration, argument fingerprint. Never the token (not even a
-    fingerprint) and never the arguments (only their hash) — Cockpit logs must
-    not contain credential traces, not even derived ones (PR #123 decision)."""
+    ok/error, and duration. Never the token or arguments — Cockpit logs must
+    not contain credential traces or derived argument fingerprints."""
     fields = [
         f"tool={_sanitize_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}",
         f"ok={ok}",
@@ -94,8 +92,6 @@ def audit_log(
         fields.append(f"id={_sanitize_kv_log_field(str(request_id))[:64]}")
     if duration_ms is not None:
         fields.append(f"dur_ms={duration_ms}")
-    if args_hash:
-        fields.append(f"args_sha256={args_hash}")
     if error:
         fields.append(f"error={_sanitize_log_field(error)[:120]}")
     _log.info(

@@ -31,7 +31,7 @@ def test_audit_log_emits_without_root_configuration(monkeypatch):
     cap = _Capture()
     _log.addHandler(cap)
     try:
-        audit_log("ping_tool", True, request_id=42, duration_ms=5, args_hash="ab12")
+        audit_log("ping_tool", True, request_id=42, duration_ms=5)
     finally:
         _log.removeHandler(cap)
     assert len(cap.messages) == 1
@@ -40,7 +40,6 @@ def test_audit_log_emits_without_root_configuration(monkeypatch):
     assert "tool=ping_tool" in msg
     assert "id=42" in msg
     assert "dur_ms=5" in msg
-    assert "args_sha256=ab12" in msg
 
 
 def test_audit_log_does_not_reach_root_handlers(monkeypatch):
