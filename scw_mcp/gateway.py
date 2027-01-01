@@ -1059,17 +1059,13 @@ def mcp_handle(
                 # remaining items once, atomically, before dispatch.
                 batch_extra = len(body) - 1
                 if batch_extra > 0:
-                    if preauth_rate_limit_hit(
-                        _client_ip(event), cost=batch_extra
-                    ):
+                    if preauth_rate_limit_hit(_client_ip(event), cost=batch_extra):
                         limit = env_int(
                             "PREAUTH_RATE_LIMIT_PER_MINUTE",
                             DEFAULT_PREAUTH_RATE_LIMIT_PER_MINUTE,
                         )
                         return _rate_limited(limit, "per IP, pre-auth")
-                    if token is not None and rate_limit_hit(
-                        token, cost=batch_extra
-                    ):
+                    if token is not None and rate_limit_hit(token, cost=batch_extra):
                         limit = env_int("RATE_LIMIT_PER_MINUTE", 60)
                         return _rate_limited(limit, "per token")
                 # JSON-RPC batch: notifications (without id) are omitted from

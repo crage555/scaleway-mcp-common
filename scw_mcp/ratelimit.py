@@ -46,9 +46,7 @@ def _sweep(buckets: dict[str, deque], now: float, max_buckets: int) -> None:
         del buckets[next(iter(buckets))]
 
 
-def _window_hit(
-    buckets: dict[str, deque], key: str, limit: int, cost: int = 1
-) -> bool:
+def _window_hit(buckets: dict[str, deque], key: str, limit: int, cost: int = 1) -> bool:
     """True if the limit is reached (reject the request with 429)."""
     if cost < 1:
         return False
