@@ -90,8 +90,8 @@ and active with the current defaults (v2.4.0) once the function bundles
 - [ ] `prompts/list` → 200 with `prompts` array; `prompts/get` with a listed
   name → 200; unknown name → `-32601`; missing `params.name` → `-32602`
 - [ ] `logging/setLevel` with `{"level": "debug"}` → 200 `{}`; invalid level →
-  `-32602`. Note: it configures the process-wide root logger — on a warm
-  instance the level applies to all clients
+  `-32602`. Supported levels are acknowledged without changing the
+  process-wide root or gateway logger
 - [ ] `notifications/initialized` after `initialize` → **202**, empty body;
   a JSON-RPC batch of only notifications → **202** with an empty body too
   (never `200 []` — JSON-RPC 2.0 forbids an empty response array)

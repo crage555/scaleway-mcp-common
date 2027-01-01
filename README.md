@@ -115,8 +115,8 @@ a backend the callback pings (CWE-770).
   answered with the newest supported, `2025-11-25`), `ping`,
   `tools/list`, `tools/call`, `resources/list|read|templates/list`,
   `prompts/list|get` (advertised via `capabilities` only when wired),
-  `logging/setLevel` (configures the process-wide root logger — on a warm
-  instance the level applies to all clients), `notifications/*` → 202
+  `logging/setLevel` (validates supported levels but intentionally leaves
+  process-wide logging unchanged), `notifications/*` → 202
 - JSON-RPC batch: capped at 100 items, no `initialize` in a batch; a batch
   of only notifications → 202 with an empty body (JSON-RPC 2.0: the server
   MUST NOT return an empty array)
@@ -308,10 +308,9 @@ Consumer-visible behavior changes of the review-round-2 hardening:
   now work; nobody who relied on 405-for-HEAD is known.
 - **A batch of only notifications answers 202 with an empty body** (was
   200 with `[]`) per JSON-RPC 2.0.
-- **`logging/setLevel` configures the process-wide root logger** (unchanged,
-  now documented): on a warm instance the level applies to all clients, and
-  the RFC 5424 severities are monotonically mapped (`alert`/`emergency`
-  above `CRITICAL`).
+- **`logging/setLevel` no longer changes process-wide logging**: supported
+  RFC 5424 levels are validated and acknowledged, but warm-server log
+  configuration remains controlled by the host rather than MCP clients.
 
 ### Security review round 3
 
