@@ -82,7 +82,7 @@ def audit_log(
     ok/error, and duration. Never the token or arguments — Cockpit logs must
     not contain credential traces or derived argument fingerprints."""
     fields = [
-        f"tool={_sanitize_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}",
+        f"tool={_sanitize_kv_log_field(str(tool_name))[:_TOOL_NAME_MAX_LEN]}",
         f"ok={ok}",
     ]
     if request_id is not None:
@@ -93,7 +93,7 @@ def audit_log(
     if duration_ms is not None:
         fields.append(f"dur_ms={duration_ms}")
     if error:
-        fields.append(f"error={_sanitize_log_field(error)[:120]}")
+        fields.append(f"error={_sanitize_kv_log_field(error)[:120]}")
     _log.info(
         "AUDIT %s %s",
         _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
