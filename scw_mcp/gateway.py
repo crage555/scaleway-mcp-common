@@ -568,7 +568,10 @@ def _dispatch(
             "alert",
             "emergency",
         }
-        if level not in valid_levels:
+        # isinstance first: an unhashable level (dict/list from malformed
+        # JSON) would raise TypeError on the set lookup -> generic 500,
+        # but a bad level is a -32602 client error per this method's contract
+        if not isinstance(level, str) or level not in valid_levels:
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,

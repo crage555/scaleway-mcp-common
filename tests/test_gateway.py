@@ -1247,6 +1247,19 @@ def test_logging_setlevel_and_notifications_initialized(monkeypatch):
         )
     )
     assert json.loads(r["body"])["error"]["code"] == -32602
+    # unhashable level (dict) must be -32602 too, not a TypeError -> 500
+    r = _call(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "logging/setLevel",
+                "params": {"level": {"a": 1}},
+            }
+        )
+    )
+    assert r["statusCode"] == 200
+    assert json.loads(r["body"])["error"]["code"] == -32602
     # notifications/initialized -> 202 (correctly acknowledged, no result body)
     r = _call(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
     assert r["statusCode"] == 202
