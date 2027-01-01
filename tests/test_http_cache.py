@@ -46,7 +46,7 @@ def test_tls_context_hardened():
 def test_fetch_urls_first_success_and_last_error(monkeypatch):
     calls = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         if "bad" in url:
             raise OSError("boom")
@@ -270,7 +270,7 @@ def test_get_with_retry_recovers_from_transient_5xx(monkeypatch):
     calls = []
     sleeps = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         if len(calls) < 3:
             raise urllib.error.HTTPError(url, 503, "Unavailable", {}, None)
@@ -290,7 +290,7 @@ def test_get_with_retry_recovers_from_transient_5xx(monkeypatch):
 def test_get_with_retry_recovers_from_connection_error(monkeypatch):
     calls = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         if len(calls) < 2:
             raise urllib.error.URLError(OSError("connection reset"))
@@ -306,7 +306,7 @@ def test_get_with_retry_never_retries_4xx(monkeypatch):
     calls = []
     sleeps = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 
@@ -322,7 +322,7 @@ def test_get_with_retry_never_retries_4xx(monkeypatch):
 def test_get_with_retry_never_retries_429(monkeypatch):
     calls = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
 
@@ -337,7 +337,7 @@ def test_get_with_retry_never_retries_429(monkeypatch):
 def test_get_with_retry_gives_up_after_attempts(monkeypatch):
     calls = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         raise urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
 
@@ -352,7 +352,7 @@ def test_get_with_retry_gives_up_after_attempts(monkeypatch):
 def test_get_with_retry_attempts_lower_bound_one(monkeypatch):
     calls = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         raise urllib.error.URLError(OSError("boom"))
 
@@ -367,7 +367,7 @@ def test_get_with_retry_success_on_first_try(monkeypatch):
     calls = []
     sleeps = []
 
-    def fake_open(url, timeout_s, data=None, headers=None):
+    def fake_open(url, timeout_s, data=None, headers=None, method=None):
         calls.append(url)
         return _Resp(b"direct")
 
