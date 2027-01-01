@@ -305,7 +305,7 @@ def request(
     data = body.encode("utf-8") if isinstance(body, str) else body
     if data is not None and content_type:
         req_headers.setdefault("Content-Type", content_type)
-    open_method = method.upper() if method and method.upper() != "GET" else None
+    open_method = method.upper() if method else None
 
     def _open():
         # `method` is only passed when set: the get_with_retry test seam
