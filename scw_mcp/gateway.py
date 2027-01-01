@@ -647,9 +647,7 @@ def _dispatch(
                 "id": request_id,
                 "error": {"code": -32601, "message": f"Prompt not found: {name[:120]}"},
             }
-        _audit(
-            f"prompts/get {name[:60]}", ok=True, started=started
-        )
+        _audit(f"prompts/get {name[:60]}", ok=True, started=started)
         return {"jsonrpc": "2.0", "id": request_id, "result": res}
     if mcp_method == "resources/list":
         items, err = _run_list("resources/list", list_resources)

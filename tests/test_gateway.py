@@ -532,6 +532,7 @@ def test_undeclared_exception_is_audited_without_argument_data(caplog):
     assert "tool=ping_tool" in msg
     assert "ok=False" in msg
     assert "id=99" in msg
+    assert "args_sha256=" not in msg
     assert "secret-value" not in msg
     assert "Backend error (KeyError)" in msg
 
