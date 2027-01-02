@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "scw-mcp/2.4.0"
+USER_AGENT = "scw-mcp/2.5.0"
 MAX_RESPONSE_BYTES = 5_500_000
 
 # Transient HTTP statuses worth a retry (issue #41): 501 Not Implemented and

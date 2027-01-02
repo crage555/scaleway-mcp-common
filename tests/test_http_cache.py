@@ -481,7 +481,7 @@ def test_user_agent_matches_current_release():
     sync (valuable for debugging in Scaleway logs)."""
     from scw_mcp.http_client import USER_AGENT
 
-    assert USER_AGENT == "scw-mcp/2.4.0"
+    assert USER_AGENT == "scw-mcp/2.5.0"
 
 
 def test_install_hardened_opener_is_explicit_opt_in():
