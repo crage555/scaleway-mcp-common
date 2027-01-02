@@ -113,6 +113,26 @@ and active with the current defaults (v2.4.0) once the function bundles
 
 ## Wiring reference (consumer side)
 
+Per-process singleton (issue #133): wire with `lazy_handle` — the kwargs
+(including the token VALUE) are captured at call time, the gateway is
+built once per process on the first request, and `importlib.reload` of
+the consumer module naturally yields a fresh empty closure. Consumer
+tests that need an explicit rebuild call `reset_gateway_cache()`.
+
+```python
+from scw_mcp import lazy_handle
+
+handle = lazy_handle(
+    token=load_token("MCP_TOKEN_X"),
+    tools=TOOLS,
+    server_info={"name": "x", "version": "1.0"},
+    call_tool=call_tool,
+    health_info={"function": "x"},
+)
+```
+
+The underlying per-request form (`make_handle`) stays unchanged:
+
 ```python
 handle = make_handle(
     token=load_token("MCP_TOKEN_X"),

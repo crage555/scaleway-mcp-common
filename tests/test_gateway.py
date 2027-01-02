@@ -2444,3 +2444,146 @@ def test_resource_read_audit_label_does_not_include_uri():
         assert "ok=False" in audited[1]
     finally:
         _log.removeHandler(cap)
+
+
+def _lazy_event(body):
+    return _event(body=json.dumps(body))
+
+
+def test_lazy_handle_builds_gateway_once(monkeypatch):
+    """Issue #133 acceptance: repeated handle() calls construct the
+    gateway exactly once per closure; reset_gateway_cache() forces one
+    rebuild with the SAME frozen kwargs."""
+    from scw_mcp import lazy_handle, reset_gateway_cache
+    import scw_mcp.gateway as gateway
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    builds = []
+    real_make_handle = gateway.make_handle
+
+    def counting_make_handle(**kwargs):
+        builds.append(kwargs)
+        return real_make_handle(**kwargs)
+
+    monkeypatch.setattr(gateway, "make_handle", counting_make_handle)
+    handle = lazy_handle(
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda name, args, event: "pong",
+        health_info={"fn": "test"},
+    )
+    event = _lazy_event({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    for _ in range(3):
+        assert handle(event, None)["statusCode"] == 200
+    assert len(builds) == 1  # one construction, three calls
+    # reset hook: the next call rebuilds with the same frozen kwargs
+    reset_gateway_cache()
+    assert handle(event, None)["statusCode"] == 200
+    assert len(builds) == 2
+    assert builds[0] == builds[1]  # identical kwargs, no re-evaluation
+
+
+def test_lazy_handle_concurrent_first_call_builds_once(monkeypatch):
+    """Issue #133 acceptance: the issue #49 check-then-act lesson —
+    concurrent cold-start requests on one warm process must still
+    construct the gateway exactly once (lock + double-checked)."""
+    import scw_mcp.gateway as gateway
+    from scw_mcp import lazy_handle
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    builds = []
+    real_make_handle = gateway.make_handle
+
+    def counting_make_handle(**kwargs):
+        builds.append(1)
+        return real_make_handle(**kwargs)
+
+    monkeypatch.setattr(gateway, "make_handle", counting_make_handle)
+    handle = lazy_handle(
+        token=TOKEN,
+        tools=TOOLS,
+        server_info=SERVER_INFO,
+        call_tool=lambda name, args, event: "pong",
+        health_info={"fn": "test"},
+    )
+    barrier = threading.Barrier(8)
+    event = _lazy_event({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+
+    def call():
+        barrier.wait()
+        return handle(event, None)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        responses = list(pool.map(lambda _: call(), range(8)))
+    assert all(r["statusCode"] == 200 for r in responses)
+    assert len(builds) == 1
+
+
+def test_lazy_handle_closures_are_isolated(monkeypatch):
+    """Issue #133 design decision: the cache is PER CLOSURE, not a module
+    global — two lazy_handle() wirings (different tools, one process) stay
+    isolated, and a fresh closure after importlib.reload of a consumer
+    module naturally starts empty instead of inheriting a stale handler
+    built from pre-reload code."""
+    from scw_mcp import lazy_handle
+
+    monkeypatch.setenv("PREAUTH_RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    tools_a = [
+        {"name": "tool_a", "description": "d", "inputSchema": {"type": "object"}}
+    ]
+    tools_b = [
+        {"name": "tool_b", "description": "d", "inputSchema": {"type": "object"}}
+    ]
+
+    def call_tool_a(name, args, event):
+        return "alpha"
+
+    def call_tool_b(name, args, event):
+        return "beta"
+
+    handle_a = lazy_handle(
+        token=TOKEN,
+        tools=tools_a,
+        server_info=SERVER_INFO,
+        call_tool=call_tool_a,
+        health_info={},
+    )
+    handle_b = lazy_handle(
+        token=TOKEN,
+        tools=tools_b,
+        server_info=SERVER_INFO,
+        call_tool=call_tool_b,
+        health_info={},
+    )
+    body_a = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "tool_a"},
+        }
+    )
+    body_b = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "tool_b"},
+        }
+    )
+    # each closure answers with its OWN wiring — no cross-talk
+    assert "alpha" in handle_a(_event(body=body_a), None)["body"]
+    assert "beta" in handle_b(_event(body=body_b), None)["body"]
+    # a fresh closure (the post-importlib.reload situation) starts empty
+    handle_c = lazy_handle(
+        token=TOKEN,
+        tools=tools_a,
+        server_info=SERVER_INFO,
+        call_tool=call_tool_a,
+        health_info={},
+    )
+    assert "alpha" in handle_c(_event(body=body_a), None)["body"]

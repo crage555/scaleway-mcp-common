@@ -42,8 +42,10 @@ from .gateway import (
     MAX_BODY_BYTES,
     RETRY_AFTER_S,
     SUPPORTED_PROTOCOL_VERSIONS,
+    lazy_handle,
     make_handle,
     mcp_handle,
+    reset_gateway_cache,
 )
 from .http_client import (
     MAX_RESPONSE_BYTES,
@@ -116,6 +118,7 @@ __all__ = [
     "install_hardened_opener",
     "json_headers",
     "jsonrpc_error",
+    "lazy_handle",
     "load_token",
     "make_handle",
     "mcp_handle",
@@ -126,6 +129,7 @@ __all__ = [
     "register_blob_source",
     "request",
     "request_json",
+    "reset_gateway_cache",
     "reset_readiness_cache",
     "retry_after_pacing",
     "unauthorized",
