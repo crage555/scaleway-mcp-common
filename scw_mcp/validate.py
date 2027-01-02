@@ -46,7 +46,7 @@ def parse_limit(raw: object, default: int) -> int:
         return default
     try:
         limit = int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise ValueError("limit must be an integer.") from None
     return limit if limit > 0 else default
 

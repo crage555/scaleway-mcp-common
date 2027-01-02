@@ -120,8 +120,8 @@ handle = make_handle(
     server_info={"name": "x", "version": "1.0"},
     call_tool=call_tool,
     health_info={"function": "x"},
-    list_prompts=list_prompts,          # optional: enables prompts/list|get
-    get_prompt=get_prompt,              # optional
+    list_prompts=list_prompts,  # optional: enables prompts/list|get
+    get_prompt=get_prompt,  # optional
     readiness=lambda: {  # optional: /health readiness
         "ready": src.peek()[0] is not None,
         "blob_loaded": src.peek()[0] is not None,
