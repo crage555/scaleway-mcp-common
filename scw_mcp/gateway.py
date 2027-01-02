@@ -1237,3 +1237,79 @@ def make_handle(
         )
 
     return handle
+
+
+# Live lazy_handle() cache cells (issue #133): one per closure, weakly
+# tracked so the registry cannot outlive a consumer module that was
+# reloaded (importlib.reload drops the old closure, the WeakSet entry dies
+# with it). reset_gateway_cache() is the explicit test hook over them.
+_GATEWAY_CACHES: "weakref.WeakSet" = weakref.WeakSet()
+_GATEWAY_CACHES_LOCK = threading.Lock()
+
+
+class _LazyCell:
+    """Weakref-able cache cell for one lazy_handle() closure (a plain dict
+    cannot take a weak reference, and the WeakSet registry needs one)."""
+
+    __slots__ = ("__weakref__", "handler")
+
+    def __init__(self):
+        self.handler = None
+
+
+def reset_gateway_cache() -> None:
+    """Drop the built gateway of every live lazy_handle() closure (issue
+    #133). Test hook — the same precedent as reset_readiness_cache(): the
+    bundle owns the per-process cache, so consumer tests get an explicit
+    reset instead of relying on importlib.reload resetting a module
+    global. After a reset the next handle() call rebuilds the gateway
+    with the SAME frozen kwargs (no re-evaluation, see lazy_handle)."""
+    with _GATEWAY_CACHES_LOCK:
+        for cell in list(_GATEWAY_CACHES):
+            cell.handler = None
+
+
+def lazy_handle(**make_handle_kwargs):
+    """handle(event, context) with the gateway built ONCE per closure and
+    process (issue #133) — the bundle-side replacement for the lock-guarded
+    lazy singletons both consumers had grown around make_handle.
+
+    Behavior:
+    - The FIRST handle() call builds the gateway via make_handle(**kwargs)
+      under a threading.Lock, double-checked (the issue #49 check-then-act
+      lesson: the platform may serve concurrent invocations on one warm
+      process); every later call goes straight through.
+    - The kwargs are captured HERE, at lazy_handle() call time — the
+      closure freezes VALUES (the token string), it is not a token factory.
+      load_token() therefore runs exactly once per process, when the
+      consumer calls lazy_handle().
+    - Documented assumption — process-frozen env: all env reads (token,
+      limits) happen once per process. Correct for Scaleway Serverless
+      (namespace env applies to new processes only); a non-serverless
+      consumer must NOT expect per-request env freshness.
+    - The cache is PER CLOSURE, not a module global: two lazy_handle()
+      calls (e.g. a test suite wiring different tools, or two handlers
+      in one process) stay isolated, and importlib.reload of a consumer
+      module naturally starts a fresh empty closure — no stale handler
+      built from pre-reload code. reset_gateway_cache() clears the live
+      closures explicitly when a test needs a rebuild without a reload.
+
+    No breaking change: make_handle() keeps its signature; lazy_handle()
+    accepts exactly its keyword arguments.
+    """
+    cell = _LazyCell()
+    with _GATEWAY_CACHES_LOCK:
+        _GATEWAY_CACHES.add(cell)
+    lock = threading.Lock()
+
+    def handle(event, context):
+        handler = cell.handler
+        if handler is None:  # first check without the lock (hot path)
+            with lock:
+                handler = cell.handler
+                if handler is None:  # double-checked (issue #49 lesson)
+                    handler = make_handle(**make_handle_kwargs)
+                    cell.handler = handler
+        return handler(event, context)
+
+    return handle
