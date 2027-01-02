@@ -1247,6 +1247,16 @@ _GATEWAY_CACHES: "weakref.WeakSet" = weakref.WeakSet()
 _GATEWAY_CACHES_LOCK = threading.Lock()
 
 
+class _LazyCell:
+    """Weakref-able cache cell for one lazy_handle() closure (a plain dict
+    cannot take a weak reference, and the WeakSet registry needs one)."""
+
+    __slots__ = ("handler",)
+
+    def __init__(self):
+        self.handler = None
+
+
 def reset_gateway_cache() -> None:
     """Drop the built gateway of every live lazy_handle() closure (issue
     #133). Test hook — the same precedent as reset_readiness_cache(): the
@@ -1256,7 +1266,7 @@ def reset_gateway_cache() -> None:
     with the SAME frozen kwargs (no re-evaluation, see lazy_handle)."""
     with _GATEWAY_CACHES_LOCK:
         for cell in list(_GATEWAY_CACHES):
-            cell["handler"] = None
+            cell.handler = None
 
 
 def lazy_handle(**make_handle_kwargs):
@@ -1287,19 +1297,19 @@ def lazy_handle(**make_handle_kwargs):
     No breaking change: make_handle() keeps its signature; lazy_handle()
     accepts exactly its keyword arguments.
     """
-    cell: dict = {"handler": None}
+    cell = _LazyCell()
     with _GATEWAY_CACHES_LOCK:
         _GATEWAY_CACHES.add(cell)
     lock = threading.Lock()
 
     def handle(event, context):
-        handler = cell["handler"]
+        handler = cell.handler
         if handler is None:  # first check without the lock (hot path)
             with lock:
-                handler = cell["handler"]
+                handler = cell.handler
                 if handler is None:  # double-checked (issue #49 lesson)
                     handler = make_handle(**make_handle_kwargs)
-                    cell["handler"] = handler
+                    cell.handler = handler
         return handler(event, context)
 
     return handle
