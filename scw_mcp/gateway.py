@@ -1251,7 +1251,7 @@ class _LazyCell:
     """Weakref-able cache cell for one lazy_handle() closure (a plain dict
     cannot take a weak reference, and the WeakSet registry needs one)."""
 
-    __slots__ = ("handler",)
+    __slots__ = ("__weakref__", "handler")
 
     def __init__(self):
         self.handler = None
