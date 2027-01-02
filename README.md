@@ -35,7 +35,7 @@ handle = make_handle(
     token=load_token("MCP_TOKEN_MYTOOL"),
     tools=TOOLS,
     server_info={"name": "my-tool", "version": "1.0"},
-    call_tool=call_tool,          # (name, arguments, event) -> str | None
+    call_tool=call_tool,  # (name, arguments, event) -> str | None
     health_info={"function": "my-tool"},
     tool_error_classes=(RuntimeError, OSError),  # -> JSON-RPC -32000, readable
 )
@@ -62,7 +62,7 @@ from scw_mcp import BlobSource, SourceUnavailable, load_token, make_handle
 src = BlobSource(
     ttl_s=3600,
     key="index",
-    fetch_fn=lambda: fetch_index(),   # e.g. get_with_retry(...)
+    fetch_fn=lambda: fetch_index(),  # e.g. get_with_retry(...)
     parse_fn=lambda raw: json.loads(raw),
 )
 

@@ -248,7 +248,7 @@ def retry_after_pacing(attempt, method, exc):
         raw = exc.headers.get("Retry-After")
     try:
         wait_s = float(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         wait_s = PACING_FALLBACK_S
     return RetryDecision(min(wait_s, PACING_CAP_S), exc)
 

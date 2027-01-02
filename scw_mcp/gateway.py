@@ -182,7 +182,7 @@ def _paginate(items: list, params: dict, request_id, key: str):
     if cursor is not None:
         try:
             offset = int(cursor)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             offset = -1
         if offset < 0:
             return None, {
@@ -194,7 +194,7 @@ def _paginate(items: list, params: dict, request_id, key: str):
     if limit is not None:
         try:
             limit = int(limit)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             limit = 0
         if limit < 1:
             return None, {
@@ -429,7 +429,7 @@ def _decode_body(event: dict) -> str:
     if event.get("isBase64Encoded"):
         try:
             raw = base64.b64decode(raw, validate=True).decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError):
+        except binascii.Error, UnicodeDecodeError:
             raise ValueError("base64 body is not valid") from None
     return raw
 
@@ -1028,7 +1028,7 @@ def mcp_handle(
                 if _json_raw_structure_rejected(raw_body):
                     return jsonrpc_error(None, -32700, "Parse error", status=400)
                 body = json.loads(raw_body)
-            except (ValueError, RecursionError):
+            except ValueError, RecursionError:
                 # RecursionError on deeply nested JSON is also a client
                 # error (400), not a 500. Secondary net on < 3.14 — the raw
                 # pre-scan above already rejects depth/breadth before parsing
